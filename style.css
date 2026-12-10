@@ -120,6 +120,8 @@
 .flight-results:empty,.flight-results.collapsed{display:none}
 .flight-results.has-message{display:block;color:#727d74;font-size:10px;line-height:1.6}
 .flight-results-heading{display:block;margin-bottom:6px;color:#53665a;font-size:9px}
+.flight-results-notice{margin:0 0 8px;padding:6px 8px;border-radius:8px;background:#fff6e5;color:#8a5a12;font-size:9px;line-height:1.5}
+.flight-offer-details em.flight-offer-date-tag{align-self:flex-start;padding:2px 6px;border-radius:999px;background:#fff1d6;color:#8a5a12;font-size:8px;font-style:normal;font-weight:600}
 .fare-source-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #eff0ed}
 .fare-source-row small{color:#7e8980;font-size:8px;line-height:1.5}
 .fare-source-row a{color:var(--green);font-size:9px;font-weight:700;text-decoration:none;white-space:nowrap}

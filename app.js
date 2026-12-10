@@ -990,6 +990,10 @@ function formatFlightTime(value) {
     return new Intl.DateTimeFormat('ko-KR', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}).format(new Date(value));
 }
 
+function offerDate(value) {
+    return /^\d{4}-\d{2}-\d{2}/.test(value || '') ? String(value).slice(0, 10) : '';
+}
+
 function renderFlightOffers(offers, searchedAt, searchCriteria) {
     flightResults.replaceChildren();
     if (!offers.length) {
@@ -1002,6 +1006,12 @@ function renderFlightOffers(offers, searchedAt, searchCriteria) {
     heading.className = 'flight-results-heading';
     heading.textContent = `${offers.length}개 항공권 검색 결과 · 운임순 · ${searchedAt.source || 'Travelpayouts'} 최근 검색 운임 · ${searchedAt.label} 조회`;
     flightResults.append(heading);
+    if (searchedAt.dateMatch === 'nearby') {
+        const notice = document.createElement('p');
+        notice.className = 'flight-results-notice';
+        notice.textContent = `선택한 날짜의 운임 데이터가 없어 앞뒤 ${searchedAt.nearbyDays || 7}일 안의 가까운 날짜 운임을 보여드려요. 선택하면 여행 날짜가 해당 항공편 날짜로 바뀌어요.`;
+        flightResults.append(notice);
+    }
     offers.sort((a, b) => a.amount - b.amount).forEach(offer => {
         const item = document.createElement('article');
         item.className = 'flight-offer';
@@ -1014,6 +1024,12 @@ function renderFlightOffers(offers, searchedAt, searchCriteria) {
         const bag = document.createElement('small');
         bag.textContent = `${offer.flightNumber ? `${offer.flightNumber} · ` : ''}위탁수하물: ${offer.baggage?.text || '포함 여부 확인 필요'}`;
         details.append(airline, times, bag);
+        if (offer.exactDates === false) {
+            const dateTag = document.createElement('em');
+            dateTag.className = 'flight-offer-date-tag';
+            dateTag.textContent = `다른 날짜 · ${offerDate(offer.outbound?.departAt)} 출발 · ${offerDate(offer.inbound?.departAt)} 귀국`;
+            details.append(dateTag);
+        }
         const action = document.createElement('button');
         action.type = 'button';
         action.className = 'flight-offer-select';
@@ -1028,6 +1044,16 @@ function selectFlightOffer(offer, searchCriteria, searchedAt) {
     if (offer.currency !== 'KRW') {
         toast(`제공처가 ${offer.currency} 운임을 반환해 계산기에 적용하지 못했어요.`);
         return;
+    }
+    const offerDeparture = offerDate(offer.outbound?.departAt);
+    const offerReturn = offerDate(offer.inbound?.departAt);
+    const datesChanged = offer.exactDates === false && offerDeparture && offerReturn;
+    if (datesChanged) {
+        searchCriteria = {...searchCriteria, departureDate: offerDeparture, returnDate: offerReturn};
+        outboundDateInput.value = offerDeparture;
+        outboundDateInput.dispatchEvent(new Event('change'));
+        inboundDateInput.value = offerReturn;
+        inboundDateInput.dispatchEvent(new Event('change'));
     }
     benefitState.fare = offer.amount;
     const airline = document.querySelector('#selectedAirline');
@@ -1073,7 +1099,9 @@ function selectFlightOffer(offer, searchCriteria, searchedAt) {
     updateFlightRouteSummary();
     refreshTotal();
     flightResults.classList.add('collapsed');
-    toast('선택한 항공권 운임을 총비용에 반영했어요.');
+    toast(datesChanged
+        ? `선택한 항공권 운임을 반영하고 여행 날짜를 ${offerDeparture} ~ ${offerReturn}로 바꿨어요.`
+        : '선택한 항공권 운임을 총비용에 반영했어요.');
 }
 
 document.querySelector('#flightSearchForm').addEventListener('submit', async event => {
@@ -1096,6 +1124,8 @@ document.querySelector('#flightSearchForm').addEventListener('submit', async eve
         if (!response.ok) throw new Error(payload.error || '항공권 검색 서버에 연결하지 못했어요. npm start로 사이트를 실행해 주세요.');
         const searchedAt = {
             source: payload.source || 'Travelpayouts',
+            dateMatch: payload.dateMatch || 'exact',
+            nearbyDays: payload.nearbyDays,
             date: payload.searchedAt ? new Date(payload.searchedAt) : new Date(),
             label: (payload.searchedAt ? new Date(payload.searchedAt) : new Date()).toLocaleString('ko-KR', {dateStyle: 'medium', timeStyle: 'short'})
         };

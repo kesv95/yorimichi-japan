@@ -89,20 +89,24 @@ async function searchFlights(url, response) {
         return json(response, 503, {error: 'Travelpayouts API 토큰을 설정해야 운임을 검색할 수 있어요. .env.example을 참고해 .env에 TRAVELPAYOUTS_TOKEN을 넣고 서버를 다시 시작해 주세요.'});
     }
 
-    try {
+    const NEARBY_DAYS = 7;
+    const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+    const localDate = value => String(value || '').slice(0, 10);
+
+    async function fetchPrices(departureAt, returnAt) {
         const search = new URL('https://api.travelpayouts.com/aviasales/v3/prices_for_dates');
         search.search = new URLSearchParams({
             origin,
             destination,
-            departure_at: departureDate,
-            return_at: returnDate,
+            departure_at: departureAt,
+            return_at: returnAt,
             one_way: 'false',
             direct: 'false',
             currency: 'krw',
             market: 'kr',
             sorting: 'price',
             unique: 'false',
-            limit: '30',
+            limit: '200',
             page: '1'
         });
         const apiResponse = await fetch(search, {
@@ -111,22 +115,50 @@ async function searchFlights(url, response) {
         });
         const payload = await apiResponse.json().catch(() => ({}));
         if (apiResponse.status === 401 || apiResponse.status === 403) {
-            return json(response, 502, {error: 'Travelpayouts 인증에 실패했어요. .env의 TRAVELPAYOUTS_TOKEN을 확인해 주세요.'});
+            throw Object.assign(new Error('Travelpayouts 인증에 실패했어요. .env의 TRAVELPAYOUTS_TOKEN을 확인해 주세요.'), {status: 502});
         }
         if (!apiResponse.ok || payload.success === false) {
-            return json(response, apiResponse.status === 400 ? 422 : 502, {error: apiResponse.status === 400
+            throw Object.assign(new Error(apiResponse.status === 400
                 ? '선택한 노선이나 날짜로 검색하지 못했어요. 다른 날짜나 공항을 선택해 주세요.'
-                : '항공권 제공처에서 검색을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.'});
+                : '항공권 제공처에서 검색을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.'), {status: apiResponse.status === 400 ? 422 : 502});
         }
-        const currency = String(payload.currency || 'krw').toUpperCase();
-        const offers = (Array.isArray(payload.data) ? payload.data : [])
-            .map((item, index) => normalizeOffer(item, index, currency))
+        return {items: Array.isArray(payload.data) ? payload.data : [], currency: String(payload.currency || 'krw').toUpperCase()};
+    }
+
+    try {
+        let dateMatch = 'exact';
+        let {items, currency} = await fetchPrices(departureDate, returnDate);
+
+        if (!items.length) {
+            // 정확한 날짜 조합의 캐시 운임이 없으면 출발·귀국 달 전체에서 가까운 날짜를 찾아요.
+            dateMatch = 'nearby';
+            const monthly = await fetchPrices(departureDate.slice(0, 7), returnDate.slice(0, 7));
+            currency = monthly.currency;
+            items = monthly.items
+                .map(item => {
+                    const outGap = dayDiff(localDate(item.departure_at), departureDate);
+                    const backGap = dayDiff(localDate(item.return_at), returnDate);
+                    return {item, outGap, backGap, distance: Math.abs(outGap) + Math.abs(backGap)};
+                })
+                .filter(entry => Number.isFinite(entry.distance)
+                    && Math.abs(entry.outGap) <= NEARBY_DAYS && Math.abs(entry.backGap) <= NEARBY_DAYS
+                    && localDate(entry.item.return_at) >= localDate(entry.item.departure_at))
+                .sort((a, b) => a.distance - b.distance || Number(a.item.price) - Number(b.item.price))
+                .slice(0, 20)
+                .map(entry => entry.item);
+        }
+
+        const offers = items
+            .map((item, index) => ({
+                ...normalizeOffer(item, index, currency),
+                exactDates: localDate(item.departure_at) === departureDate && localDate(item.return_at) === returnDate
+            }))
             .filter(item => item.amount > 0)
             // 1인 운임이므로 인원수만큼 곱해 총액으로 보여줘요.
             .map(item => ({...item, amount: item.amount * adults}));
-        return json(response, 200, {source: 'Travelpayouts', cached: true, searchedAt: new Date().toISOString(), offers});
+        return json(response, 200, {source: 'Travelpayouts', cached: true, dateMatch, nearbyDays: NEARBY_DAYS, searchedAt: new Date().toISOString(), offers});
     } catch (error) {
-        return json(response, 503, {error: '항공권 제공처에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.'});
+        return json(response, error.status || 503, {error: error.status ? error.message : '항공권 제공처에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.'});
     }
 }
 
