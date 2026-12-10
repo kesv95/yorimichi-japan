@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const ROOT = __dirname;
 const ENV_FILE = path.join(ROOT, '.env');
@@ -15,6 +16,35 @@ if (fs.existsSync(ENV_FILE)) {
 }
 
 const PORT = Number(process.env.PORT || 4173);
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || `http://localhost:${PORT}/auth/google/callback`;
+const sessions = new Map();
+const oauthStates = new Map();
+
+function parseCookies(request) {
+    return Object.fromEntries((request.headers.cookie || '').split(';').map(part => {
+        const separator = part.indexOf('=');
+        if (separator < 0) return ['', ''];
+        return [part.slice(0, separator).trim(), decodeURIComponent(part.slice(separator + 1).trim())];
+    }).filter(([key]) => key));
+}
+
+function setCookie(response, name, value, maxAge) {
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+    const current = response.getHeader('Set-Cookie');
+    const cookie = `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secure}`;
+    response.setHeader('Set-Cookie', current ? [...(Array.isArray(current) ? current : [current]), cookie] : cookie);
+}
+
+function redirect(response, location) {
+    response.writeHead(302, {Location: location, 'Cache-Control': 'no-store'});
+    response.end();
+}
+
+function authNotConfigured(response) {
+    return json(response, 503, {error: 'Google 로그인을 설정하지 않았어요. 서버 .env에 GOOGLE_CLIENT_ID와 GOOGLE_CLIENT_SECRET을 설정해 주세요.'});
+}
 
 const AIRLINE_NAMES = {
     KE: '대한항공', OZ: '아시아나항공', '7C': '제주항공', LJ: '진에어', TW: '티웨이항공', BX: '에어부산',
@@ -60,11 +90,11 @@ function normalizeOffer(item, index, currency) {
             departAt: item.departure_at, arriveAt: addMinutes(item.departure_at, item.duration_to),
             stops: Number(item.transfers) || 0
         },
-        inbound: {
+        inbound: item.return_at ? {
             from: item.destination_airport || item.destination, to: item.origin_airport || item.origin,
             departAt: item.return_at, arriveAt: addMinutes(item.return_at, item.duration_back),
             stops: Number(item.return_transfers) || 0
-        },
+        } : null,
         // Travelpayouts Data API는 수하물 정보를 제공하지 않아요.
         baggage: {status: 'unknown', text: '판매처에서 확인 필요'},
         bookingUrl: bookingUrl(item.link),
@@ -78,11 +108,12 @@ async function searchFlights(url, response) {
     const departureDate = url.searchParams.get('departureDate') || '';
     const returnDate = url.searchParams.get('returnDate') || '';
     const adults = Number(url.searchParams.get('adults') || 1);
+    const oneWay = url.searchParams.get('tripType') === 'oneway';
     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-    if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !datePattern.test(departureDate) || !datePattern.test(returnDate) || !Number.isInteger(adults) || adults < 1 || adults > 9) {
+    if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !datePattern.test(departureDate) || (!oneWay && !datePattern.test(returnDate)) || !Number.isInteger(adults) || adults < 1 || adults > 9) {
         return json(response, 400, {error: '출발·도착 공항, 여행 날짜, 인원을 확인해 주세요.'});
     }
-    if (returnDate < departureDate) return json(response, 400, {error: '귀국일은 출발일 이후로 선택해 주세요.'});
+    if (!oneWay && returnDate < departureDate) return json(response, 400, {error: '귀국일은 출발일 이후로 선택해 주세요.'});
 
     const token = process.env.TRAVELPAYOUTS_TOKEN;
     if (!token || token === 'your_api_token') {
@@ -95,12 +126,11 @@ async function searchFlights(url, response) {
 
     async function fetchPrices(departureAt, returnAt) {
         const search = new URL('https://api.travelpayouts.com/aviasales/v3/prices_for_dates');
-        search.search = new URLSearchParams({
+        const params = new URLSearchParams({
             origin,
             destination,
             departure_at: departureAt,
-            return_at: returnAt,
-            one_way: 'false',
+            one_way: String(oneWay),
             direct: 'false',
             currency: 'krw',
             market: 'kr',
@@ -109,6 +139,8 @@ async function searchFlights(url, response) {
             limit: '200',
             page: '1'
         });
+        if (!oneWay) params.set('return_at', returnAt);
+        search.search = params;
         const apiResponse = await fetch(search, {
             headers: {'X-Access-Token': token, 'Accept-Encoding': 'gzip, deflate'},
             signal: AbortSignal.timeout(20000)
@@ -127,22 +159,22 @@ async function searchFlights(url, response) {
 
     try {
         let dateMatch = 'exact';
-        let {items, currency} = await fetchPrices(departureDate, returnDate);
+        let {items, currency} = await fetchPrices(departureDate, oneWay ? '' : returnDate);
 
         if (!items.length) {
             // 정확한 날짜 조합의 캐시 운임이 없으면 출발·귀국 달 전체에서 가까운 날짜를 찾아요.
             dateMatch = 'nearby';
-            const monthly = await fetchPrices(departureDate.slice(0, 7), returnDate.slice(0, 7));
+            const monthly = await fetchPrices(departureDate.slice(0, 7), oneWay ? '' : returnDate.slice(0, 7));
             currency = monthly.currency;
             items = monthly.items
                 .map(item => {
                     const outGap = dayDiff(localDate(item.departure_at), departureDate);
-                    const backGap = dayDiff(localDate(item.return_at), returnDate);
+                    const backGap = oneWay ? 0 : dayDiff(localDate(item.return_at), returnDate);
                     return {item, outGap, backGap, distance: Math.abs(outGap) + Math.abs(backGap)};
                 })
                 .filter(entry => Number.isFinite(entry.distance)
                     && Math.abs(entry.outGap) <= NEARBY_DAYS && Math.abs(entry.backGap) <= NEARBY_DAYS
-                    && localDate(entry.item.return_at) >= localDate(entry.item.departure_at))
+                    && (oneWay || localDate(entry.item.return_at) >= localDate(entry.item.departure_at)))
                 .sort((a, b) => a.distance - b.distance || Number(a.item.price) - Number(b.item.price))
                 .slice(0, 20)
                 .map(entry => entry.item);
@@ -151,12 +183,12 @@ async function searchFlights(url, response) {
         const offers = items
             .map((item, index) => ({
                 ...normalizeOffer(item, index, currency),
-                exactDates: localDate(item.departure_at) === departureDate && localDate(item.return_at) === returnDate
+                exactDates: localDate(item.departure_at) === departureDate && (oneWay || localDate(item.return_at) === returnDate)
             }))
             .filter(item => item.amount > 0)
             // 1인 운임이므로 인원수만큼 곱해 총액으로 보여줘요.
             .map(item => ({...item, amount: item.amount * adults}));
-        return json(response, 200, {source: 'Travelpayouts', cached: true, dateMatch, nearbyDays: NEARBY_DAYS, searchedAt: new Date().toISOString(), offers});
+        return json(response, 200, {source: 'Travelpayouts', cached: true, tripType: oneWay ? 'oneway' : 'round', dateMatch, nearbyDays: NEARBY_DAYS, searchedAt: new Date().toISOString(), offers});
     } catch (error) {
         return json(response, error.status || 503, {error: error.status ? error.message : '항공권 제공처에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.'});
     }
@@ -165,6 +197,83 @@ async function searchFlights(url, response) {
 const contentTypes = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml'};
 const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+    if (url.pathname === '/auth/google' && request.method === 'GET') {
+        if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return redirect(response, '/?login=not-configured');
+        const state = crypto.randomBytes(32).toString('hex');
+        oauthStates.set(state, Date.now() + 10 * 60 * 1000);
+        setCookie(response, 'yj_oauth_state', state, 600);
+        const googleUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+        googleUrl.search = new URLSearchParams({
+            client_id: GOOGLE_CLIENT_ID,
+            redirect_uri: GOOGLE_REDIRECT_URI,
+            response_type: 'code',
+            scope: 'openid email profile',
+            state,
+            prompt: 'select_account'
+        });
+        return redirect(response, googleUrl.toString());
+    }
+    if (url.pathname === '/auth/google/callback' && request.method === 'GET') {
+        const cookies = parseCookies(request);
+        const state = url.searchParams.get('state') || '';
+        const stateExpiry = oauthStates.get(state);
+        oauthStates.delete(state);
+        setCookie(response, 'yj_oauth_state', '', 0);
+        if (url.searchParams.has('error') || !state || cookies.yj_oauth_state !== state || !stateExpiry || stateExpiry < Date.now()) {
+            return redirect(response, '/?login=failed');
+        }
+        if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) return redirect(response, '/?login=not-configured');
+
+        try {
+            const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: new URLSearchParams({
+                    code: url.searchParams.get('code') || '',
+                    client_id: GOOGLE_CLIENT_ID,
+                    client_secret: GOOGLE_CLIENT_SECRET,
+                    redirect_uri: GOOGLE_REDIRECT_URI,
+                    grant_type: 'authorization_code'
+                }),
+                signal: AbortSignal.timeout(15000)
+            });
+            const tokenPayload = await tokenResponse.json().catch(() => ({}));
+            if (!tokenResponse.ok || !tokenPayload.access_token) throw new Error('Google token exchange failed');
+
+            const userResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+                headers: {Authorization: `Bearer ${tokenPayload.access_token}`},
+                signal: AbortSignal.timeout(15000)
+            });
+            const user = await userResponse.json().catch(() => ({}));
+            if (!userResponse.ok || !user.sub || !user.email || user.email_verified !== true) throw new Error('Google profile lookup failed');
+
+            const sessionId = crypto.randomBytes(32).toString('hex');
+            sessions.set(sessionId, {
+                user: {id: user.sub, name: user.name || user.given_name || 'Google 사용자', email: user.email, picture: user.picture || ''},
+                expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000
+            });
+            setCookie(response, 'yj_session', sessionId, 7 * 24 * 60 * 60);
+            return redirect(response, '/');
+        } catch (error) {
+            console.error('Google login failed:', error.message);
+            return redirect(response, '/?login=failed');
+        }
+    }
+    if (url.pathname === '/api/session' && request.method === 'GET') {
+        const sessionId = parseCookies(request).yj_session;
+        const session = sessionId && sessions.get(sessionId);
+        if (!session || session.expiresAt < Date.now()) {
+            if (sessionId) sessions.delete(sessionId);
+            return json(response, 200, {user: null});
+        }
+        return json(response, 200, {user: session.user});
+    }
+    if (url.pathname === '/auth/logout' && request.method === 'POST') {
+        const sessionId = parseCookies(request).yj_session;
+        if (sessionId) sessions.delete(sessionId);
+        setCookie(response, 'yj_session', '', 0);
+        return json(response, 200, {ok: true});
+    }
     if (url.pathname === '/api/flights' && request.method === 'GET') return searchFlights(url, response);
     if (url.pathname.startsWith('/api/')) return json(response, 404, {error: 'API 경로를 찾을 수 없어요.'});
     if (request.method !== 'GET' && request.method !== 'HEAD') return json(response, 405, {error: '지원하지 않는 요청이에요.'});
@@ -188,4 +297,4 @@ const server = http.createServer(async (request, response) => {
     });
 });
 
-server.listen(PORT, () => console.log(`여행결 개발 서버 실행 중: http://localhost:${PORT}`));
+server.listen(PORT, () => console.log(`요리미치 개발 서버 실행 중: http://localhost:${PORT}`));

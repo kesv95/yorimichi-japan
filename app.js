@@ -909,14 +909,21 @@ document.querySelector('#closeBenefitDialog').onclick = () => benefitDialog.clos
 document.querySelector('#cancelBenefitDialog').onclick = () => benefitDialog.close();
 benefitDialog.addEventListener('click', event => { if (event.target === benefitDialog) benefitDialog.close(); });
 
+function isOneWayTrip() {
+    return document.querySelector('input[name="tripType"]:checked')?.value === 'oneway';
+}
 function updateDateSummary() {
     const outbound = document.querySelector('#outboundDate').value;
     const inbound = document.querySelector('#inboundDate').value;
-    if (!outbound || !inbound) return;
     const format = value => {
         const [, month, day] = value.split('-').map(Number);
         return `${month}월 ${day}일`;
     };
+    if (outbound && isOneWayTrip()) {
+        document.querySelector('#dateSummary').textContent = `${format(outbound)} 출발 · 편도`;
+        return;
+    }
+    if (!outbound || !inbound) return;
     document.querySelector('#dateSummary').textContent = `${format(outbound)} — ${format(inbound)}`;
 }
 function updateFlightRouteSummary() {
@@ -925,7 +932,7 @@ function updateFlightRouteSummary() {
     const city = destination?.dataset.city || destination?.textContent || '일본';
     document.querySelector('#flightRouteSummary').replaceChildren(
         Object.assign(document.createElement('span'), {className: 'live-dot'}),
-        ` ${originName} ↔ ${city} · 왕복 ${document.querySelector('#adultCount').value || 1}인 기준`
+        ` ${originName} ${isOneWayTrip() ? '→' : '↔'} ${city} · ${isOneWayTrip() ? '편도' : '왕복'} ${document.querySelector('#adultCount').value || 1}인 기준`
     );
 }
 function dateInputValue(date) {
@@ -962,6 +969,17 @@ inboundDateInput.addEventListener('change', () => {
     updateDateSummary();
     refreshTotal();
 });
+function applyTripType() {
+    const oneWay = isOneWayTrip();
+    document.querySelector('#inboundDateField').hidden = oneWay;
+    inboundDateInput.disabled = oneWay;
+    inboundDateInput.required = !oneWay;
+    updateDateSummary();
+    updateFlightRouteSummary();
+}
+document.querySelectorAll('input[name="tripType"]').forEach(input => input.addEventListener('change', applyTripType));
+document.querySelector('#inboundDateField').hidden = isOneWayTrip();
+inboundDateInput.disabled = isOneWayTrip();
 updateDateSummary();
 
 const flightDestinationCodes = [
@@ -1020,14 +1038,17 @@ function renderFlightOffers(offers, searchedAt, searchCriteria) {
         const airline = document.createElement('b');
         airline.textContent = `${offer.airline} (${offer.airlineCode})`;
         const times = document.createElement('span');
-        times.textContent = `가는 편 ${formatFlightTime(offer.outbound?.departAt)} · ${offer.outbound?.stops ? `경유 ${offer.outbound.stops}회` : '직항'} / 오는 편 ${formatFlightTime(offer.inbound?.departAt)} · ${offer.inbound?.stops ? `경유 ${offer.inbound.stops}회` : '직항'}`;
+        const outboundText = `가는 편 ${formatFlightTime(offer.outbound?.departAt)} · ${offer.outbound?.stops ? `경유 ${offer.outbound.stops}회` : '직항'}`;
+        times.textContent = offer.inbound
+            ? `${outboundText} / 오는 편 ${formatFlightTime(offer.inbound.departAt)} · ${offer.inbound.stops ? `경유 ${offer.inbound.stops}회` : '직항'}`
+            : `편도 · ${outboundText}`;
         const bag = document.createElement('small');
         bag.textContent = `${offer.flightNumber ? `${offer.flightNumber} · ` : ''}위탁수하물: ${offer.baggage?.text || '포함 여부 확인 필요'}`;
         details.append(airline, times, bag);
         if (offer.exactDates === false) {
             const dateTag = document.createElement('em');
             dateTag.className = 'flight-offer-date-tag';
-            dateTag.textContent = `다른 날짜 · ${offerDate(offer.outbound?.departAt)} 출발 · ${offerDate(offer.inbound?.departAt)} 귀국`;
+            dateTag.textContent = `다른 날짜 · ${offerDate(offer.outbound?.departAt)} 출발${offer.inbound ? ` · ${offerDate(offer.inbound.departAt)} 귀국` : ''}`;
             details.append(dateTag);
         }
         const action = document.createElement('button');
@@ -1047,13 +1068,16 @@ function selectFlightOffer(offer, searchCriteria, searchedAt) {
     }
     const offerDeparture = offerDate(offer.outbound?.departAt);
     const offerReturn = offerDate(offer.inbound?.departAt);
-    const datesChanged = offer.exactDates === false && offerDeparture && offerReturn;
+    const offerIsOneWay = !offer.inbound;
+    const datesChanged = offer.exactDates === false && offerDeparture && (offerIsOneWay || offerReturn);
     if (datesChanged) {
-        searchCriteria = {...searchCriteria, departureDate: offerDeparture, returnDate: offerReturn};
+        searchCriteria = {...searchCriteria, departureDate: offerDeparture, ...(offerIsOneWay ? {} : {returnDate: offerReturn})};
         outboundDateInput.value = offerDeparture;
         outboundDateInput.dispatchEvent(new Event('change'));
-        inboundDateInput.value = offerReturn;
-        inboundDateInput.dispatchEvent(new Event('change'));
+        if (!offerIsOneWay) {
+            inboundDateInput.value = offerReturn;
+            inboundDateInput.dispatchEvent(new Event('change'));
+        }
     }
     benefitState.fare = offer.amount;
     const airline = document.querySelector('#selectedAirline');
@@ -1067,16 +1091,17 @@ function selectFlightOffer(offer, searchCriteria, searchedAt) {
     document.querySelector('#fareSourceStatus').textContent = `${offer.source || 'Travelpayouts'} 최근 검색 운임 · ${timestamp} 조회 · 캐시된 가격이라 최종 결제 금액은 판매처에서 재확인하세요.`;
     const finalPriceLink = document.querySelector('#finalPriceLink');
     const sellerSearch = new URL('https://www.skyscanner.net/g/referrals/v1/flights/day-view/');
-    sellerSearch.search = new URLSearchParams({
+    const sellerParams = new URLSearchParams({
         origin: searchCriteria.origin.toLowerCase(),
         destination: searchCriteria.destination.toLowerCase(),
         outboundDate: searchCriteria.departureDate,
-        inboundDate: searchCriteria.returnDate,
         adultsv2: String(searchCriteria.adults),
         market: 'KR',
         locale: 'ko-KR',
         currency: 'KRW'
     });
+    if (!offerIsOneWay && searchCriteria.returnDate) sellerParams.set('inboundDate', searchCriteria.returnDate);
+    sellerSearch.search = sellerParams;
     const hasBookingUrl = /^https:\/\/www\.aviasales\.com\//.test(offer.bookingUrl || '');
     finalPriceLink.href = hasBookingUrl ? offer.bookingUrl : sellerSearch.toString();
     finalPriceLink.textContent = hasBookingUrl ? 'Aviasales에서 이 항공편 최종 운임 확인 ↗' : 'Skyscanner에서 같은 조건으로 재검색 ↗';
@@ -1095,12 +1120,15 @@ function selectFlightOffer(offer, searchCriteria, searchedAt) {
             ? '위탁수하물 미포함 (추가 비용은 직접 입력)'
             : `위탁수하물 확인 필요 (${offer.baggage?.text || '미확인'})`;
     }
-    document.querySelector('#selectedFlightInfo').textContent = `가는 편 ${formatFlightTime(offer.outbound?.departAt)} · 오는 편 ${formatFlightTime(offer.inbound?.departAt)} · ${bagStatus === 'included' ? '포함 수하물 비용 제외' : '수하물 비용 확인 필요'}`;
+    const legsText = offerIsOneWay
+        ? `편도 · 가는 편 ${formatFlightTime(offer.outbound?.departAt)}`
+        : `가는 편 ${formatFlightTime(offer.outbound?.departAt)} · 오는 편 ${formatFlightTime(offer.inbound?.departAt)}`;
+    document.querySelector('#selectedFlightInfo').textContent = `${legsText} · ${bagStatus === 'included' ? '포함 수하물 비용 제외' : '수하물 비용 확인 필요'}`;
     updateFlightRouteSummary();
     refreshTotal();
     flightResults.classList.add('collapsed');
     toast(datesChanged
-        ? `선택한 항공권 운임을 반영하고 여행 날짜를 ${offerDeparture} ~ ${offerReturn}로 바꿨어요.`
+        ? `선택한 항공권 운임을 반영하고 ${offerIsOneWay ? `출발일을 ${offerDeparture}로` : `여행 날짜를 ${offerDeparture} ~ ${offerReturn}로`} 바꿨어요.`
         : '선택한 항공권 운임을 총비용에 반영했어요.');
 }
 
@@ -1110,9 +1138,10 @@ document.querySelector('#flightSearchForm').addEventListener('submit', async eve
         origin: document.querySelector('#originAirport').value,
         destination: destinationAirportSelect.value,
         departureDate: document.querySelector('#outboundDate').value,
-        returnDate: document.querySelector('#inboundDate').value,
-        adults: document.querySelector('#adultCount').value
+        adults: document.querySelector('#adultCount').value,
+        tripType: isOneWayTrip() ? 'oneway' : 'round'
     });
+    if (!isOneWayTrip()) params.set('returnDate', document.querySelector('#inboundDate').value);
     flightSearchButton.disabled = true;
     flightSearchButton.textContent = '검색 중…';
     flightResults.classList.remove('collapsed');
@@ -1148,6 +1177,69 @@ document.getElementById('mileBenefit').onclick = () => {
 document.getElementById('pointBenefit').onclick = () => {
     openBenefitDialog('profilePointsBalance');
 };
+
+const profileButton = document.getElementById('profileButton');
+const profileLabel = document.getElementById('profileLabel');
+const profileAvatar = document.getElementById('profileAvatar');
+const googleLogo = document.getElementById('googleLogo');
+const logoutButton = document.getElementById('logoutButton');
+let googleUser = null;
+
+function renderGoogleProfile(user) {
+    googleUser = user;
+    profileAvatar.hidden = !user;
+    profileAvatar.style.display = user ? 'grid' : 'none';
+    googleLogo.hidden = Boolean(user);
+    googleLogo.style.display = user ? 'none' : 'grid';
+    logoutButton.hidden = !user;
+    logoutButton.style.display = user ? 'inline-flex' : 'none';
+    if (user) {
+        profileLabel.textContent = user.name;
+        profileAvatar.textContent = Array.from(user.name.trim())[0] || 'G';
+        profileButton.setAttribute('aria-label', `${user.name} Google 계정`);
+        profileButton.title = user.email;
+    } else {
+        profileLabel.textContent = 'Google로 로그인';
+        profileButton.setAttribute('aria-label', 'Google로 로그인');
+        profileButton.removeAttribute('title');
+    }
+}
+
+profileButton.addEventListener('click', () => {
+    if (!googleUser) window.location.assign('/auth/google');
+});
+
+logoutButton.addEventListener('click', async () => {
+    try {
+        const response = await fetch('/auth/logout', {method: 'POST', credentials: 'same-origin'});
+        if (!response.ok) throw new Error('로그아웃 요청을 완료하지 못했어요.');
+        renderGoogleProfile(null);
+        toast('Google 계정에서 로그아웃했어요.');
+    } catch (error) {
+        toast(error.message || '로그아웃하지 못했어요.');
+    }
+});
+
+async function loadGoogleProfile() {
+    const loginResult = new URLSearchParams(window.location.search).get('login');
+    if (loginResult) {
+        const message = loginResult === 'not-configured'
+            ? 'Google 로그인을 시작하려면 서버 .env에 Google OAuth 정보를 설정해 주세요.'
+            : 'Google 로그인에 실패했어요. 설정과 계정 권한을 확인해 주세요.';
+        toast(message);
+        history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+    }
+    try {
+        const response = await fetch('/api/session', {credentials: 'same-origin'});
+        if (!response.ok) throw new Error('session request failed');
+        const payload = await response.json();
+        renderGoogleProfile(payload.user || null);
+    } catch {
+        renderGoogleProfile(null);
+    }
+}
+
+loadGoogleProfile();
 syncBenefitForm();
 refreshTotal();
 
