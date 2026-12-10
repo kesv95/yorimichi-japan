@@ -155,3 +155,28 @@
 .logout-button:hover{background:#f6f8f4}
 [hidden]{display:none!important}
 @media(max-width:480px){.profile-actions{gap:5px}.profile{font-size:10px}.logout-button{padding:7px 8px;font-size:9px}}
+
+.my-page-dialog{width:min(640px,calc(100% - 28px))}
+.my-page-dialog[open]{display:flex;flex-direction:column;gap:16px}
+.my-page-profile{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid #e9ece6;border-radius:10px;background:#f8f9f6}
+.my-page-profile .avatar{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--green);color:#fff;font-weight:700}
+.my-page-profile div{display:flex;flex-direction:column;gap:3px}
+.my-page-profile b{font-size:14px}
+.my-page-profile small{color:var(--muted);font-size:11px}
+.my-page-saved h3{margin:0 0 10px;font-size:14px}
+.my-page-saved h3 span{color:var(--green)}
+.my-page-empty{margin:0;padding:22px;border:1px dashed #dfe4dc;border-radius:10px;color:var(--muted);font-size:12px;text-align:center}
+.my-saved-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.my-saved-card{display:flex;flex-direction:column;overflow:hidden;border:1px solid #e9ece6;border-radius:10px;background:#fff}
+.my-saved-card img{width:100%;height:110px;object-fit:cover;background:#eef1ec}
+.my-saved-card-body{display:flex;flex:1;flex-direction:column;gap:4px;padding:10px 11px}
+.my-saved-card-body b{font-size:13px}
+.my-saved-card-body p{margin:0;color:var(--muted);font-size:11px;line-height:1.45}
+.my-saved-card-body small{color:#9aa29c;font-size:10px}
+.my-saved-actions{display:flex;gap:6px;padding:0 11px 11px}
+.my-saved-actions button{flex:1;height:30px;border:1px solid #e3e8e1;border-radius:6px;background:#fff;color:#56625a;font-size:11px;font-weight:600;cursor:pointer}
+.my-saved-actions .my-saved-flight{border-color:var(--green);background:var(--green);color:#fff}
+.login-required-dialog{width:min(400px,calc(100% - 28px))}
+.login-required-dialog[open]{display:flex;flex-direction:column;gap:14px}
+.login-required-dialog h2{margin:0;font-size:18px}
+.like.liked{color:#e0565b}

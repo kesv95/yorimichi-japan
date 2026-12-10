@@ -254,6 +254,20 @@
             <div class="benefit-dialog-actions"><button type="button" class="dialog-cancel" id="cancelBenefitDialog">취소</button><button type="submit" class="dialog-save">저장하고 계산에 적용</button></div>
         </form>
     </dialog>
+    <dialog class="benefit-dialog my-page-dialog" id="myPageDialog" aria-labelledby="myPageTitle">
+        <div class="benefit-dialog-head"><div><span class="eyebrow">MY PAGE</span><h2 id="myPageTitle">마이페이지</h2></div><button class="dialog-close" id="closeMyPage" type="button" aria-label="닫기">×</button></div>
+        <div class="my-page-profile"><span class="avatar" id="myPageAvatar"></span><div><b id="myPageName"></b><small id="myPageEmail"></small></div></div>
+        <section class="my-page-saved" aria-labelledby="mySavedTitle">
+            <h3 id="mySavedTitle">저장한 여행지 <span id="mySavedCount">0</span></h3>
+            <p class="my-page-empty" id="mySavedEmpty">아직 저장한 여행지가 없어요. 여행지 카드의 ♡를 눌러 저장해 보세요.</p>
+            <div class="my-saved-list" id="mySavedList"></div>
+        </section>
+    </dialog>
+    <dialog class="benefit-dialog login-required-dialog" id="loginRequiredDialog" aria-labelledby="loginRequiredTitle">
+        <div class="benefit-dialog-head"><h2 id="loginRequiredTitle">로그인이 필요해요</h2><button class="dialog-close" id="closeLoginRequired" type="button" aria-label="닫기">×</button></div>
+        <p class="benefit-dialog-note" id="loginRequiredMessage">여행지를 저장하려면 로그인해 주세요. 저장한 여행지는 마이페이지에서 볼 수 있어요.</p>
+        <div class="benefit-dialog-actions"><button type="button" class="dialog-cancel" id="cancelLoginRequired">취소</button><button type="button" class="dialog-save" id="confirmLoginRequired">Google로 로그인</button></div>
+    </dialog>
 </main>
 <footer><a class="brand" href="#top"><span
         class="brand-mark">よ</span><span>요리미치</span></a><span>여행의 선택을, 나에게 맞게.</span><span>© 2026 요리미치</span></footer>

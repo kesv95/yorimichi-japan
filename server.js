@@ -21,6 +21,112 @@ const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || `http://localhost:${PORT}/auth/google/callback`;
 const sessions = new Map();
 const oauthStates = new Map();
+// 회원별 저장 여행지. Git에 올리지 않는 .data 폴더에 JSON 파일로 보관해요.
+const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, '.data');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const MAX_SAVED_DESTINATIONS = 200;
+let usersCache = null;
+
+function loadUsers() {
+    if (usersCache) return usersCache;
+    try {
+        usersCache = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
+        if (!usersCache || typeof usersCache !== 'object' || Array.isArray(usersCache)) usersCache = {};
+    } catch {
+        usersCache = {};
+    }
+    return usersCache;
+}
+
+function saveUsers() {
+    fs.mkdirSync(DATA_DIR, {recursive: true});
+    const temporary = `${USERS_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, JSON.stringify(usersCache, null, 2));
+    fs.renameSync(temporary, USERS_FILE);
+}
+
+function userRecord(user) {
+    const users = loadUsers();
+    const record = users[user.id] || {savedDestinations: []};
+    record.name = user.name;
+    record.email = user.email;
+    if (!Array.isArray(record.savedDestinations)) record.savedDestinations = [];
+    users[user.id] = record;
+    return record;
+}
+
+function sessionUser(request) {
+    const sessionId = parseCookies(request).yj_session;
+    const session = sessionId && sessions.get(sessionId);
+    if (!session) return null;
+    if (session.expiresAt < Date.now()) {
+        sessions.delete(sessionId);
+        return null;
+    }
+    return session.user;
+}
+
+function readJsonBody(request, limit = 4096) {
+    return new Promise((resolve, reject) => {
+        if (!/^application\/json\b/i.test(request.headers['content-type'] || '')) {
+            reject(Object.assign(new Error('JSON 요청만 받을 수 있어요.'), {status: 415}));
+            return;
+        }
+        let size = 0;
+        const chunks = [];
+        request.on('data', chunk => {
+            size += chunk.length;
+            if (size > limit) {
+                reject(Object.assign(new Error('요청 내용이 너무 커요.'), {status: 413}));
+                request.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        request.on('end', () => {
+            try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
+            catch { reject(Object.assign(new Error('요청 형식이 올바르지 않아요.'), {status: 400})); }
+        });
+        request.on('error', reject);
+    });
+}
+
+function validDestinationName(value) {
+    return typeof value === 'string' && /^[^\u0000-\u001f<>"'&]{1,30}$/.test(value.trim()) ? value.trim() : '';
+}
+
+async function handleSavedDestinations(request, response) {
+    const user = sessionUser(request);
+    if (!user) return json(response, 401, {error: '여행지를 저장하려면 로그인이 필요해요.'});
+    const record = userRecord(user);
+    if (request.method === 'GET') return json(response, 200, {savedDestinations: record.savedDestinations});
+
+    let body;
+    try { body = await readJsonBody(request); }
+    catch (error) { return json(response, error.status || 400, {error: error.message}); }
+    const name = validDestinationName(body.name);
+    if (!name) return json(response, 400, {error: '저장할 여행지 이름을 확인해 주세요.'});
+
+    if (request.method === 'POST') {
+        if (!record.savedDestinations.some(item => item.name === name)) {
+            if (record.savedDestinations.length >= MAX_SAVED_DESTINATIONS) {
+                return json(response, 409, {error: `여행지는 최대 ${MAX_SAVED_DESTINATIONS}곳까지 저장할 수 있어요.`});
+            }
+            record.savedDestinations.unshift({name, savedAt: new Date().toISOString()});
+        }
+    } else if (request.method === 'DELETE') {
+        record.savedDestinations = record.savedDestinations.filter(item => item.name !== name);
+    } else {
+        return json(response, 405, {error: '지원하지 않는 요청이에요.'});
+    }
+    try {
+        saveUsers();
+    } catch (error) {
+        console.error('저장 여행지를 파일에 쓰지 못했어요:', error.message);
+        return json(response, 500, {error: '여행지를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.'});
+    }
+    return json(response, 200, {savedDestinations: record.savedDestinations});
+}
 
 function parseCookies(request) {
     return Object.fromEntries((request.headers.cookie || '').split(';').map(part => {
@@ -361,14 +467,9 @@ const server = http.createServer(async (request, response) => {
         }
     }
     if (url.pathname === '/api/session' && request.method === 'GET') {
-        const sessionId = parseCookies(request).yj_session;
-        const session = sessionId && sessions.get(sessionId);
-        if (!session || session.expiresAt < Date.now()) {
-            if (sessionId) sessions.delete(sessionId);
-            return json(response, 200, {user: null});
-        }
-        return json(response, 200, {user: session.user});
+        return json(response, 200, {user: sessionUser(request)});
     }
+    if (url.pathname === '/api/me/saved-destinations') return handleSavedDestinations(request, response);
     if (url.pathname === '/auth/logout' && request.method === 'POST') {
         const sessionId = parseCookies(request).yj_session;
         if (sessionId) sessions.delete(sessionId);

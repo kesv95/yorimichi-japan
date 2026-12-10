@@ -477,11 +477,16 @@ const presetDetails = {
     }
 };
 
+// 로그인한 회원이 저장한 여행지 이름. 서버(/api/me/saved-destinations)와 동기화해요.
+let savedDestinations = [];
+const savedDestinationNames = () => new Set(savedDestinations.map(item => item.name));
+
 function cardMarkup(items) {
+    const saved = savedDestinationNames();
     return items.map((d, i) => {
         const preset = presetDetails[activePreset];
         const tags = preset && presetDestinations[activePreset].has(d.name) ? [...d.tags, preset.tag] : d.tags;
-        return '<article class="destination-card"><div class="card-img"><img class="destination-photo" src="' + imageUrl(d.image) + '" alt="' + d.name + ' 여행 사진" loading="lazy"><button class="like" aria-label="' + d.name + ' 저장하기" data-name="' + d.name + '">♡</button><span class="card-distance">' + (i === 0 ? '✦ 지금 인기' : '✈ 인천에서 약 ' + (i + 1) + '시간') + '</span></div><div class="card-info"><div class="card-title"><b>' + d.name + '</b><span class="rating"><span>★</span> ' + d.rating + '</span></div><p>' + d.region + ' · ' + d.desc + '</p><div class="card-tags">' + tags.map(t => '<span>' + t + '</span>').join('') + '</div></div></article>';
+        return '<article class="destination-card"><div class="card-img"><img class="destination-photo" src="' + imageUrl(d.image) + '" alt="' + d.name + ' 여행 사진" loading="lazy"><button class="like' + (saved.has(d.name) ? ' liked' : '') + '" aria-label="' + d.name + (saved.has(d.name) ? ' 저장 해제하기' : ' 저장하기') + '" aria-pressed="' + saved.has(d.name) + '" data-name="' + d.name + '">' + (saved.has(d.name) ? '♥' : '♡') + '</button><span class="card-distance">' + (i === 0 ? '✦ 지금 인기' : '✈ 인천에서 약 ' + (i + 1) + '시간') + '</span></div><div class="card-info"><div class="card-title"><b>' + d.name + '</b><span class="rating"><span>★</span> ' + d.rating + '</span></div><p>' + d.region + ' · ' + d.desc + '</p><div class="card-tags">' + tags.map(t => '<span>' + t + '</span>').join('') + '</div></div></article>';
     }).join('');
 }
 
@@ -501,11 +506,7 @@ function bindCardActions() {
             img.src = imageUrl('photo-1562887059-f11cd4f5e989');
         };
     });
-    regionAccordion.querySelectorAll('.like').forEach(btn => btn.onclick = () => {
-        btn.textContent = btn.textContent === '♡' ? '♥' : '♡';
-        btn.classList.toggle('liked');
-        toast(`${btn.dataset.name} 여행지를 ${btn.classList.contains('liked') ? '저장했어요' : '저장 해제했어요'}.`)
-    });
+    regionAccordion.querySelectorAll('.like').forEach(btn => btn.onclick = () => toggleSavedDestination(btn.dataset.name));
 }
 
 function renderRegionExplorer() {
@@ -1240,9 +1241,10 @@ function renderGoogleProfile(user) {
     if (user) {
         profileLabel.textContent = user.name;
         profileAvatar.textContent = Array.from(user.name.trim())[0] || 'G';
-        profileButton.setAttribute('aria-label', `${user.name} Google 계정`);
-        profileButton.title = user.email;
+        profileButton.setAttribute('aria-label', `${user.name} 마이페이지 열기`);
+        profileButton.title = `마이페이지 · ${user.email}`;
     } else {
+        if (savedDestinations.length) setSavedDestinations([]);
         profileLabel.textContent = 'Google로 로그인';
         profileButton.setAttribute('aria-label', 'Google로 로그인');
         profileButton.removeAttribute('title');
@@ -1251,13 +1253,154 @@ function renderGoogleProfile(user) {
 
 profileButton.addEventListener('click', () => {
     if (!googleUser) window.location.assign('/auth/google');
+    else openMyPage();
 });
+
+const myPageDialog = document.getElementById('myPageDialog');
+const loginRequiredDialog = document.getElementById('loginRequiredDialog');
+const pendingSaveKey = 'yorimichi-pending-save';
+
+function setSavedDestinations(list) {
+    savedDestinations = Array.isArray(list) ? list.filter(item => item && typeof item.name === 'string') : [];
+    renderRegionExplorer();
+    if (myPageDialog.open) renderMyPage();
+}
+
+async function savedDestinationsRequest(method, name) {
+    const response = await fetch('/api/me/saved-destinations', {
+        method,
+        credentials: 'same-origin',
+        headers: name ? {'Content-Type': 'application/json'} : {},
+        body: name ? JSON.stringify({name}) : undefined
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+        renderGoogleProfile(null);
+        throw Object.assign(new Error(payload.error || '로그인이 필요해요.'), {status: 401});
+    }
+    if (!response.ok) throw new Error(payload.error || '저장한 여행지를 처리하지 못했어요.');
+    return payload.savedDestinations || [];
+}
+
+function askLogin(name) {
+    if (name) sessionStorage.setItem(pendingSaveKey, name);
+    document.getElementById('loginRequiredMessage').textContent = name
+        ? `${name} 여행지를 저장하려면 로그인해 주세요. 로그인하면 바로 저장되고, 마이페이지에서 볼 수 있어요.`
+        : '여행지를 저장하려면 로그인해 주세요. 저장한 여행지는 마이페이지에서 볼 수 있어요.';
+    loginRequiredDialog.showModal();
+}
+
+async function toggleSavedDestination(name) {
+    if (!googleUser) {
+        askLogin(name);
+        return;
+    }
+    const wasSaved = savedDestinationNames().has(name);
+    const previous = savedDestinations;
+    setSavedDestinations(wasSaved
+        ? savedDestinations.filter(item => item.name !== name)
+        : [{name, savedAt: new Date().toISOString()}, ...savedDestinations]);
+    try {
+        setSavedDestinations(await savedDestinationsRequest(wasSaved ? 'DELETE' : 'POST', name));
+        toast(wasSaved ? `${name} 여행지를 저장 해제했어요.` : `${name} 여행지를 저장했어요. 마이페이지에서 볼 수 있어요.`);
+    } catch (error) {
+        setSavedDestinations(previous);
+        if (error.status === 401) askLogin(name);
+        else toast(error.message);
+    }
+}
+
+function renderMyPage() {
+    if (!googleUser) return;
+    document.getElementById('myPageName').textContent = googleUser.name;
+    document.getElementById('myPageEmail').textContent = googleUser.email;
+    document.getElementById('myPageAvatar').textContent = Array.from(googleUser.name.trim())[0] || 'G';
+    const list = document.getElementById('mySavedList');
+    const items = savedDestinations
+        .map(item => ({item, destination: destinations.find(d => d.name === item.name)}))
+        .filter(entry => entry.destination);
+    document.getElementById('mySavedCount').textContent = items.length;
+    document.getElementById('mySavedEmpty').hidden = items.length > 0;
+    list.replaceChildren(...items.map(({item, destination}) => {
+        const card = document.createElement('article');
+        card.className = 'my-saved-card';
+        const image = document.createElement('img');
+        image.src = imageUrl(destination.image);
+        image.alt = `${destination.name} 여행 사진`;
+        image.loading = 'lazy';
+        image.onerror = () => { image.onerror = null; image.src = imageUrl('photo-1562887059-f11cd4f5e989'); };
+        const body = document.createElement('div');
+        body.className = 'my-saved-card-body';
+        const title = document.createElement('b');
+        title.textContent = destination.name;
+        const desc = document.createElement('p');
+        desc.textContent = `${destination.region} · ${destination.desc}`;
+        const savedAt = document.createElement('small');
+        const date = new Date(item.savedAt);
+        savedAt.textContent = Number.isNaN(date.getTime()) ? '' : `${date.toLocaleDateString('ko-KR')} 저장`;
+        body.append(title, desc, savedAt);
+        const actions = document.createElement('div');
+        actions.className = 'my-saved-actions';
+        const flight = document.createElement('button');
+        flight.type = 'button';
+        flight.className = 'my-saved-flight';
+        flight.textContent = '항공권 보기';
+        flight.addEventListener('click', () => showFlightsFor(destination.name));
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = '저장 해제';
+        remove.addEventListener('click', () => toggleSavedDestination(destination.name));
+        actions.append(flight, remove);
+        card.append(image, body, actions);
+        return card;
+    }));
+}
+
+function showFlightsFor(city) {
+    myPageDialog.close();
+    const option = [...destinationAirportSelect.options].find(item => item.dataset.city === city);
+    if (option) {
+        option.selected = true;
+        destinationAirportSelect.dispatchEvent(new Event('change'));
+    } else {
+        toast(`${originAirportSelect.selectedOptions[0]?.textContent || '선택한 공항'}에서 ${city}(으)로 가는 직항 노선이 없어요. 출발 공항을 바꿔 보세요.`);
+    }
+    document.getElementById('cost').scrollIntoView({behavior: 'smooth'});
+}
+
+async function openMyPage() {
+    if (!googleUser) {
+        askLogin();
+        return;
+    }
+    renderMyPage();
+    if (!myPageDialog.open) myPageDialog.showModal();
+    try { setSavedDestinations(await savedDestinationsRequest('GET')); }
+    catch (error) {
+        if (error.status === 401) { myPageDialog.close(); askLogin(); }
+        else toast(error.message);
+    }
+}
+
+document.getElementById('closeMyPage').addEventListener('click', () => myPageDialog.close());
+myPageDialog.addEventListener('click', event => { if (event.target === myPageDialog) myPageDialog.close(); });
+myPageDialog.addEventListener('close', () => {
+    if (window.location.hash === '#mypage') history.replaceState(null, '', window.location.pathname + window.location.search);
+});
+document.getElementById('closeLoginRequired').addEventListener('click', () => loginRequiredDialog.close());
+document.getElementById('cancelLoginRequired').addEventListener('click', () => {
+    sessionStorage.removeItem(pendingSaveKey);
+    loginRequiredDialog.close();
+});
+document.getElementById('confirmLoginRequired').addEventListener('click', () => window.location.assign('/auth/google'));
+window.addEventListener('hashchange', () => { if (window.location.hash === '#mypage') openMyPage(); });
 
 logoutButton.addEventListener('click', async () => {
     try {
         const response = await fetch('/auth/logout', {method: 'POST', credentials: 'same-origin'});
         if (!response.ok) throw new Error('로그아웃 요청을 완료하지 못했어요.');
         renderGoogleProfile(null);
+        if (myPageDialog.open) myPageDialog.close();
         toast('Google 계정에서 로그아웃했어요.');
     } catch (error) {
         toast(error.message || '로그아웃하지 못했어요.');
@@ -1280,6 +1423,19 @@ async function loadGoogleProfile() {
         renderGoogleProfile(payload.user || null);
     } catch {
         renderGoogleProfile(null);
+    }
+    if (!googleUser) return;
+    try {
+        setSavedDestinations(await savedDestinationsRequest('GET'));
+        // 로그인 전에 저장하려던 여행지가 있으면 로그인 직후 저장해요.
+        const pending = sessionStorage.getItem(pendingSaveKey);
+        sessionStorage.removeItem(pendingSaveKey);
+        if (pending && !savedDestinationNames().has(pending) && destinations.some(d => d.name === pending)) {
+            await toggleSavedDestination(pending);
+        }
+        if (window.location.hash === '#mypage') openMyPage();
+    } catch (error) {
+        console.warn('저장한 여행지를 불러오지 못했어요.', error);
     }
 }
 
