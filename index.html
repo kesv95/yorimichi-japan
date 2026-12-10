@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <meta name="theme-color" content="#f6f5f1"/>
+    <title>여행결 — 일본 여행, 진짜 비용으로 고르다</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com"/>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap"
+          rel="stylesheet"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@12/swiper-bundle.min.css"/>
+    <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+<header class="topbar">
+    <a class="brand" href="#top"><span class="brand-mark">결</span><span>여행결</span></a>
+    <nav><a class="active" href="#discover">여행지 찾기</a><a href="#cost">실제 비용 비교</a><a href="#nearby">내 주변</a></nav>
+    <button class="profile" aria-label="내 혜택 설정"><span>내 여행 혜택</span><span class="avatar">민</span></button>
+</header>
+<main id="top">
+    <section class="hero">
+        <div class="hero-copy">
+            <div class="eyebrow"><span class="spark">✳</span> 여행의 시작부터 끝까지, 한눈에</div>
+            <h1>어디 갈지부터<br/><em>진짜 얼마인지까지.</em></h1>
+            <p>여행지 주변의 즐길 거리와 나에게 맞는 항공권 총비용을 한 번에 찾아보세요.</p>
+            <div class="search"><span class="search-icon">⌕</span><input id="searchInput" type="search"
+                                                                         placeholder="도쿄, 온천, 맛집... 어디든 찾아보세요"
+                                                                         aria-label="여행지 검색"/>
+                <button id="searchBtn">여행지 찾기 <span>→</span></button>
+            </div>
+            <div class="quick-tags"><span>요즘 인기</span>
+                <button data-search="벚꽃" data-search-mode="sakura"># 벚꽃 여행</button>
+                <button data-search="야경" data-search-mode="nightview"># 야경 명소</button>
+                <button data-search="온천" data-search-mode="onsen"># 온천 여행</button>
+                <button data-search="미식" data-search-mode="foodie"># 먹방 여행</button>
+                <button data-search="혼자" data-search-mode="solo"># 혼자 여행</button>
+            </div>
+        </div>
+        <div class="hero-art">
+            <div class="art-sun"></div>
+            <div class="art-label"><span>이번 달의 발견</span><b>가나자와</b><small>전통과 감성이 만나는 도시</small></div>
+            <div class="art-stamp">旅<br/>日</div>
+            <div class="swiper hero-swiper art-photo" id="heroSwiper" role="region" aria-label="일본 여행지 추천 사진 슬라이드"><div class="swiper-wrapper" id="heroSlides"></div><div class="swiper-pagination"></div></div>
+        </div>
+    </section>
+
+    <section class="section" id="discover">
+        <div class="section-heading">
+            <div>
+                <div class="eyebrow">YOUR NEXT DESTINATION</div>
+                <h2>이번엔 어디로 떠나볼까요?</h2>
+                <p>취향에 맞는 도시를 고르면, 근처의 숙소와 맛집까지 함께 찾아드려요.</p></div>
+            <a class="text-link" href="#nearby">전체 여행지 보기 <span>→</span></a></div>
+        <div class="filters" role="group" aria-label="여행지 필터">
+            <button class="filter active" data-filter="all">전체 <span id="destinationCount">20</span></button>
+            <button class="filter" data-filter="도시">도시 산책</button>
+            <button class="filter" data-filter="자연">자연·온천</button>
+            <button class="filter" data-filter="미식">미식 여행</button>
+            <button class="filter" data-filter="감성">감성 소도시</button>
+            <div class="season">✦ 3박 4일 인기 여행지</div>
+        </div>
+        <p class="solo-recommendation-note" id="recommendationNote" role="status" aria-hidden="true"></p>
+        <div class="region-explorer">
+            <div class="region-map-card">
+                <div class="region-map-heading"><b>일본 권역 지도</b><span>권역을 선택해 여행지를 둘러보세요</span></div>
+                <div class="japan-map" aria-label="일본 권역 선택 지도">
+                    <svg viewBox="0 0 260 500" aria-hidden="true" focusable="false">
+                        <path class="map-island map-hokkaido" d="M164 25 C179 13 202 19 213 34 L207 57 191 72 172 67 157 51Z"/>
+                        <path class="map-island map-honshu" d="M186 82 C174 92 168 108 174 121 L162 139 166 157 150 174 158 193 143 210 145 230 128 247 134 266 115 282 117 301 96 314 101 329 82 340 88 354 71 365 76 378 60 388 66 400 83 394 94 382 109 376 123 363 139 357 148 343 161 335 165 319 176 306 171 293 187 279 178 265 192 249 181 231 191 215 180 199 194 184 181 167 192 150 180 134 193 118 184 101Z"/>
+                        <path class="map-island map-shikoku" d="M94 363 L120 358 142 364 151 375 138 384 111 382 93 374Z"/>
+                        <path class="map-island map-kyushu" d="M61 386 L78 382 91 394 88 414 77 430 65 443 53 431 49 414Z"/>
+                        <path class="map-island map-okinawa" d="M35 464 L48 459 58 463 54 470 40 472Z"/>
+                        <circle class="map-island map-okinawa-dot" cx="72" cy="480" r="3"/>
+                    </svg>
+                    <div class="region-map-points" id="regionMapPoints"></div>
+                </div>
+                <div class="region-map-legend" id="regionMapLegend" aria-label="지도 권역 범례"></div><p class="map-instruction">지도 번호와 아래 권역 이름을 선택하면 여행지가 펼쳐집니다.</p>
+            </div>
+            <div class="region-accordion" id="regionAccordion" aria-label="일본 권역별 여행지"></div>
+        </div>
+    </section>
+
+    <section class="cost-section" id="cost">
+        <div class="cost-intro">
+            <div class="eyebrow">THE REAL PRICE, FOR YOU</div>
+            <h2>표시 가격은 잠깐,<br/><em>내가 낼 돈</em>을 비교해요.</h2>
+            <p>수하물부터 공항 교통, 내가 가진 카드 혜택까지 더하고 빼서 항공권의 진짜 가격을 계산해요.</p>
+            <div class="cost-note"><span>✳</span>
+                <div><b>같은 항공권도 사람마다 최저가는 달라요</b><small>내 혜택을 설정하면 더 정확한 금액을 볼 수 있어요.</small></div>
+            </div>
+            <a class="text-link" href="#benefits">내 혜택 설정하기 <span>→</span></a></div>
+        <div class="calculator">
+            <div class="calc-head">
+                <div id="flightRouteSummary"><span class="live-dot"></span> 인천 ↔ 도쿄 · 왕복 1인 기준</div>
+                <div class="calc-head-meta"><span id="dateSummary">여행 날짜 선택</span><span class="sample-fare-label">예시 운임</span></div>
+            </div>
+            <form class="flight-search" id="flightSearchForm">
+                <label>출발 공항<select id="originAirport"><option value="ICN">인천 (ICN)</option><option value="GMP">김포 (GMP)</option></select></label>
+                <label>일본 도착 도시<select id="destinationAirport"></select></label>
+                <label>출발일<input id="outboundDate" type="date" required></label>
+                <label>귀국일<input id="inboundDate" type="date" required></label>
+                <label>인원<input id="adultCount" type="number" min="1" max="1" value="1" readonly></label>
+                <button type="submit" id="flightSearchButton">항공권 검색</button>
+            </form>
+            <p class="flight-api-note">Travelpayouts(Aviasales) 운임 데이터로 검색합니다. 최근 사용자 검색에서 수집된 캐시 가격이라 실시간 가격과 다를 수 있고, 수하물 정보는 제공되지 않아요. 항공편을 선택하면 Aviasales 예약 페이지로 연결되니 결제 직전 최종 운임과 수하물 조건을 꼭 확인하세요.</p>
+            <div class="flight-row">
+                <div class="airline-logo peach">✈</div>
+                <div class="flight-main"><b id="selectedAirline">하늘항공 <span class="badge">LCC</span></b><small id="selectedFlightInfo">예시 운임 · 위탁수하물 미포함 · 좌석 지정 별도</small>
+                </div>
+                <div class="price" id="selectedFare">₩ 189,000<small>예시 운임</small></div>
+            </div>
+            <div class="fare-source-row">
+                <small id="fareSourceStatus">예시 운임 · 실시간 검색 전</small>
+                <a id="finalPriceLink" href="#" target="_blank" rel="noopener noreferrer" hidden>Skyscanner에서 같은 조건으로 재검색 ↗</a>
+            </div>
+            <div class="flight-results" id="flightResults" aria-live="polite"></div>
+            <details class="cost-options">
+                <summary>날짜와 비용 조건 수정</summary>
+                <div class="cost-option-grid">
+                    <label>위탁수하물 (원)<input id="bagInput" type="number" min="0" step="1000" value="42000"></label>
+                    <label>좌석 지정 (원)<input id="seatInput" type="number" min="0" step="1000" value="18000"></label>
+                    <label>결제 수수료 (원)<input id="feeInput" type="number" min="0" step="1000" value="4000"></label>
+                    <label>출발 지역<select id="originArea"><option value="seoul">서울</option><option value="gyeonggi">경기</option><option value="incheon">인천</option><option value="other">그 외 지역</option></select></label>
+                    <label>공항 이동수단<select id="transportMode"><option value="arex">공항철도</option><option value="limousine" selected>공항 리무진</option><option value="car">자가용</option><option value="taxi">택시·호출차량</option><option value="manual">직접 입력</option></select></label>
+                    <label>공항 왕복 교통비 추정액 (원)<input id="transportInput" type="number" min="0" step="1000" value="34000"></label>
+                    <label class="check-field"><input id="hotelNeededInput" type="checkbox"> 새벽 도착으로 추가 숙박 필요</label>
+                    <label>추가 숙박비 (원)<input id="hotelInput" type="number" min="0" step="1000" value="120000" disabled></label>
+                    <label>카드 할인율 (%)<input id="cardRateInput" type="number" min="0" max="100" step="0.5" value="5"></label>
+                    <label>사용할 마일리지 (마일)<input id="milesInput" type="number" min="0" step="100" value="2000"></label>
+                    <label>사용할 포인트 (포인트)<input id="pointsInput" type="number" min="0" step="100" value="0"></label>
+                </div>
+                <p class="cost-options-note">날짜별 항공 운임은 아직 연동되지 않아 예시 운임 ₩189,000은 고정입니다. 서울 리무진 기본값은 서울시내↔인천공항 편도 운임을 왕복으로 계산한 금액이고, 그 외 교통비는 계획용 추정액이므로 실제 경로에 맞게 수정하세요. 새벽 도착 숙박은 필요 여부를 선택해야 총액에 포함됩니다.</p>
+            </details>
+            <div class="cost-breakdown">
+                <div class="cost-line"><span>항공권 + 유류할증료</span><b>₩ 189,000</b></div>
+                <div class="cost-line"><span id="bagCostLabel">위탁수하물 15kg</span><b id="bagCost">+ ₩ 42,000</b></div>
+                <div class="cost-line"><span>좌석 지정 (왕복)</span><b id="seatCost">+ ₩ 18,000</b></div>
+                <div class="cost-line"><span>결제 수수료</span><b id="feeCost">+ ₩ 4,000</b></div>
+                <div class="cost-line"><span id="transportCostLabel">공항 교통비 <small>서울 · 공항 리무진 왕복 추정</small></span><b>+ ₩ <i
+                        id="transportCost">34,000</i></b></div>
+                <div class="cost-line"><span>새벽 도착 추가 숙박 <small id="hotelStatus">필요 선택 시 반영</small></span><b id="hotelCost">+ ₩ 0</b></div>
+                <div class="cost-line discount"><span>내 카드 할인 <small id="cardDiscountLabel">신한카드 여행 5%</small><small id="cardConditionSummary">조건: 항공권 결제 시 할인 (예시 조건)</small></span><b id="cardDiscount">− ₩ 9,450</b></div>
+                <div class="cost-line discount"><span>마일리지·포인트 사용 <small id="milesDiscountLabel">2,000마일 × ₩10</small></span><b id="milesDiscount">− ₩ 20,000</b></div>
+            </div>
+            <div class="total-line">
+                <div><span>나의 실제 총비용</span><small>설정한 혜택을 적용했어요</small></div>
+                <b id="grandTotal">₩ 251,550</b></div>
+            <div class="compare-hint"><span>✦</span> <span id="compareHint">대한항공 직항보다 <b>₩ 87,450 저렴해요</b></span></div>
+        </div>
+    </section>
+
+    <section class="nearby-section" id="nearby">
+        <div class="section-heading">
+            <div>
+                <div class="eyebrow">AROUND YOUR TRIP</div>
+                <h2>지도에서 여행의 다음 장면을</h2>
+                <p>여행지 근처의 숙소, 식당, 명소를 한눈에 살펴보세요.</p></div>
+            <button class="location-btn" id="locationBtn">◎ 내 위치로 찾기</button>
+        </div>
+        <div class="map-layout">
+            <div class="map-canvas" id="mapCanvas">
+                <div class="map-water"></div>
+                <div class="map-land land-a"></div>
+                <div class="map-land land-b"></div>
+                <div class="map-road road-a"></div>
+                <div class="map-road road-b"></div>
+                <div class="map-road road-c"></div>
+                <div class="map-river"></div>
+                <span class="map-label label-one">아사쿠사</span><span class="map-label label-two">우에노 공원</span><span
+                    class="map-label label-three">스카이트리</span>
+                <div class="map-pin pin-one" data-place="센소지"><span>⛩</span></div>
+                <div class="map-pin pin-two" data-place="스미다 공원"><span>🌿</span></div>
+                <div class="map-pin pin-three" data-place="우나기 식당"><span>🍜</span></div>
+                <div class="map-pin pin-four" data-place="호텔 카나메"><span>⌂</span></div>
+                <div class="map-controls">
+                    <button aria-label="확대">+</button>
+                    <button aria-label="축소">−</button>
+                </div>
+                <div class="map-credit">도쿄 · 아사쿠사 주변</div>
+                <div class="map-status" id="mapStatus">샘플 지도 · 실제 지도 연결 전</div>
+            </div>
+            <aside class="place-panel">
+                <div class="place-tabs">
+                    <button class="active" data-kind="all">모두</button>
+                    <button data-kind="맛집">맛집</button>
+                    <button data-kind="명소">명소</button>
+                    <button data-kind="숙소">숙소</button>
+                </div>
+                <div class="place-list" id="placeList"></div>
+                <button class="nearby-more">주변 장소 더 보기 <span>→</span></button>
+            </aside>
+        </div>
+    </section>
+    <section class="benefits" id="benefits">
+        <div class="benefits-icon">✳</div>
+        <div><h3>내 혜택을 등록하면 더 정확해져요</h3>
+            <p id="benefitSummary">카드 혜택과 보유 마일리지·포인트를 저장해 나만의 최저가를 계산해보세요.</p></div>
+        <div class="benefit-pills">
+            <button id="cardBenefit" type="button">＋ 카드 혜택 설정</button>
+            <button id="mileBenefit" type="button">＋ 마일리지 설정</button>
+            <button id="pointBenefit" type="button">＋ 포인트 설정</button>
+        </div>
+    </section>
+    <dialog class="benefit-dialog" id="benefitDialog" aria-labelledby="benefitDialogTitle">
+        <form id="benefitForm">
+            <div class="benefit-dialog-head"><div><span class="eyebrow">YOUR BENEFITS</span><h2 id="benefitDialogTitle">내 혜택 설정</h2></div><button class="dialog-close" id="closeBenefitDialog" type="button" aria-label="닫기">×</button></div>
+            <p class="benefit-dialog-note">카드번호나 로그인 정보는 입력하지 마세요. 기본 환산값은 예시이며 직접 확인한 혜택 조건과 가치를 입력해 저장합니다.</p>
+            <section class="benefit-form-section">
+                <h3>카드 할인</h3>
+                <div class="benefit-form-grid">
+                    <label>카드 상품명<input id="profileCardName" type="text" maxlength="40" placeholder="예: 신한카드 여행"></label>
+                    <label>할인율 (%)<input id="profileCardRate" type="number" min="0" max="100" step="0.1"></label>
+                    <label>최대 할인 금액 (원)<input id="profileCardCap" type="number" min="0" step="1000"></label>
+                    <label>최소 항공권 결제 금액 (원)<input id="profileCardMin" type="number" min="0" step="1000"></label>
+                    <label class="full-width">적용 조건 / 메모<input id="profileCardCondition" type="text" maxlength="120" placeholder="예: 항공권 결제, 월 할인 한도 확인"></label>
+                    <label class="full-width check-field"><input id="profileCardEligible" type="checkbox" checked> 이번 결제가 입력한 카드 혜택 조건을 충족해요</label>
+                </div>
+            </section>
+            <section class="benefit-form-section">
+                <h3>마일리지</h3>
+                <div class="benefit-form-grid">
+                    <label>보유 마일리지<input id="profileMilesBalance" type="number" min="0" step="100"></label>
+                    <label>1마일 환산 가치 (원)<input id="profileMileValue" type="number" min="0" step="0.1"></label>
+                </div>
+            </section>
+            <section class="benefit-form-section">
+                <h3>포인트</h3>
+                <div class="benefit-form-grid">
+                    <label>보유 포인트<input id="profilePointsBalance" type="number" min="0" step="100"></label>
+                    <label>1포인트 환산 가치 (원)<input id="profilePointValue" type="number" min="0" step="0.1"></label>
+                </div>
+            </section>
+            <div class="benefit-dialog-actions"><button type="button" class="dialog-cancel" id="cancelBenefitDialog">취소</button><button type="submit" class="dialog-save">저장하고 계산에 적용</button></div>
+        </form>
+    </dialog>
+</main>
+<footer><a class="brand" href="#top"><span
+        class="brand-mark">결</span><span>여행결</span></a><span>여행의 선택을, 나에게 맞게.</span><span>© 2026 여행결</span></footer>
+<button class="back-to-top" id="backToTop" type="button" aria-label="맨 위로 이동" title="맨 위로">↑<span>TOP</span></button>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="https://cdn.jsdelivr.net/npm/swiper@12/swiper-bundle.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
+

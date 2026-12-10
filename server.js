@@ -1,0 +1,159 @@
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = __dirname;
+const ENV_FILE = path.join(ROOT, '.env');
+
+if (fs.existsSync(ENV_FILE)) {
+    for (const line of fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
+        const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+        if (match && !match[1].startsWith('#') && process.env[match[1]] === undefined) {
+            process.env[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2');
+        }
+    }
+}
+
+const PORT = Number(process.env.PORT || 4173);
+
+const AIRLINE_NAMES = {
+    KE: '대한항공', OZ: '아시아나항공', '7C': '제주항공', LJ: '진에어', TW: '티웨이항공', BX: '에어부산',
+    RS: '에어서울', ZE: '이스타항공', YP: '에어프레미아', RF: '에어로케이', JL: '일본항공', NH: '전일본공수(ANA)',
+    MM: '피치항공', GK: '젯스타 재팬', BC: '스카이마크', ZG: 'ZIPAIR', HD: '에어두', '6J': '솔라시드에어',
+    NU: '일본트랜스오션항공', UO: '홍콩익스프레스', VJ: '비엣젯항공', '5J': '세부퍼시픽'
+};
+
+function json(response, status, data) {
+    response.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
+    });
+    response.end(JSON.stringify(data));
+}
+
+function bookingUrl(link) {
+    if (typeof link !== 'string' || !link.startsWith('/')) return '';
+    const url = new URL(link, 'https://www.aviasales.com');
+    if (process.env.TRAVELPAYOUTS_MARKER) url.searchParams.set('marker', process.env.TRAVELPAYOUTS_MARKER);
+    return url.toString();
+}
+
+function addMinutes(iso, minutes) {
+    const time = Date.parse(iso || '');
+    if (!Number.isFinite(time) || !Number.isFinite(Number(minutes)) || !Number(minutes)) return undefined;
+    return new Date(time + Number(minutes) * 60000).toISOString();
+}
+
+function normalizeOffer(item, index, currency) {
+    const code = String(item.airline || '').toUpperCase();
+    const amount = Number(item.price ?? item.value);
+    return {
+        id: `${code}${item.flight_number || ''}-${item.departure_at || ''}-${index}`,
+        airline: AIRLINE_NAMES[code] || code || '항공사',
+        airlineCode: code || '—',
+        flightNumber: item.flight_number ? `${code}${item.flight_number}` : '',
+        amount: Number.isFinite(amount) ? amount : 0,
+        currency,
+        outbound: {
+            from: item.origin_airport || item.origin, to: item.destination_airport || item.destination,
+            departAt: item.departure_at, arriveAt: addMinutes(item.departure_at, item.duration_to),
+            stops: Number(item.transfers) || 0
+        },
+        inbound: {
+            from: item.destination_airport || item.destination, to: item.origin_airport || item.origin,
+            departAt: item.return_at, arriveAt: addMinutes(item.return_at, item.duration_back),
+            stops: Number(item.return_transfers) || 0
+        },
+        // Travelpayouts Data API는 수하물 정보를 제공하지 않아요.
+        baggage: {status: 'unknown', text: '판매처에서 확인 필요'},
+        bookingUrl: bookingUrl(item.link),
+        source: 'Travelpayouts'
+    };
+}
+
+async function searchFlights(url, response) {
+    const origin = (url.searchParams.get('origin') || '').toUpperCase();
+    const destination = (url.searchParams.get('destination') || '').toUpperCase();
+    const departureDate = url.searchParams.get('departureDate') || '';
+    const returnDate = url.searchParams.get('returnDate') || '';
+    const adults = Number(url.searchParams.get('adults') || 1);
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination) || !datePattern.test(departureDate) || !datePattern.test(returnDate) || !Number.isInteger(adults) || adults < 1 || adults > 9) {
+        return json(response, 400, {error: '출발·도착 공항, 여행 날짜, 인원을 확인해 주세요.'});
+    }
+    if (returnDate < departureDate) return json(response, 400, {error: '귀국일은 출발일 이후로 선택해 주세요.'});
+
+    const token = process.env.TRAVELPAYOUTS_TOKEN;
+    if (!token || token === 'your_api_token') {
+        return json(response, 503, {error: 'Travelpayouts API 토큰을 설정해야 운임을 검색할 수 있어요. .env.example을 참고해 .env에 TRAVELPAYOUTS_TOKEN을 넣고 서버를 다시 시작해 주세요.'});
+    }
+
+    try {
+        const search = new URL('https://api.travelpayouts.com/aviasales/v3/prices_for_dates');
+        search.search = new URLSearchParams({
+            origin,
+            destination,
+            departure_at: departureDate,
+            return_at: returnDate,
+            one_way: 'false',
+            direct: 'false',
+            currency: 'krw',
+            market: 'kr',
+            sorting: 'price',
+            unique: 'false',
+            limit: '30',
+            page: '1'
+        });
+        const apiResponse = await fetch(search, {
+            headers: {'X-Access-Token': token, 'Accept-Encoding': 'gzip, deflate'},
+            signal: AbortSignal.timeout(20000)
+        });
+        const payload = await apiResponse.json().catch(() => ({}));
+        if (apiResponse.status === 401 || apiResponse.status === 403) {
+            return json(response, 502, {error: 'Travelpayouts 인증에 실패했어요. .env의 TRAVELPAYOUTS_TOKEN을 확인해 주세요.'});
+        }
+        if (!apiResponse.ok || payload.success === false) {
+            return json(response, apiResponse.status === 400 ? 422 : 502, {error: apiResponse.status === 400
+                ? '선택한 노선이나 날짜로 검색하지 못했어요. 다른 날짜나 공항을 선택해 주세요.'
+                : '항공권 제공처에서 검색을 완료하지 못했어요. 잠시 후 다시 시도해 주세요.'});
+        }
+        const currency = String(payload.currency || 'krw').toUpperCase();
+        const offers = (Array.isArray(payload.data) ? payload.data : [])
+            .map((item, index) => normalizeOffer(item, index, currency))
+            .filter(item => item.amount > 0)
+            // 1인 운임이므로 인원수만큼 곱해 총액으로 보여줘요.
+            .map(item => ({...item, amount: item.amount * adults}));
+        return json(response, 200, {source: 'Travelpayouts', cached: true, searchedAt: new Date().toISOString(), offers});
+    } catch (error) {
+        return json(response, 503, {error: '항공권 제공처에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.'});
+    }
+}
+
+const contentTypes = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml'};
+const server = http.createServer(async (request, response) => {
+    const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+    if (url.pathname === '/api/flights' && request.method === 'GET') return searchFlights(url, response);
+    if (url.pathname.startsWith('/api/')) return json(response, 404, {error: 'API 경로를 찾을 수 없어요.'});
+    if (request.method !== 'GET' && request.method !== 'HEAD') return json(response, 405, {error: '지원하지 않는 요청이에요.'});
+
+    let pathname;
+    try { pathname = decodeURIComponent(url.pathname); }
+    catch { return json(response, 400, {error: '잘못된 경로입니다.'}); }
+    if (pathname === '/') pathname = '/index.html';
+    const filePath = path.resolve(ROOT, `.${pathname}`);
+    const relative = path.relative(ROOT, filePath);
+    if (relative.startsWith('..') || path.isAbsolute(relative) || path.basename(filePath).startsWith('.')) {
+        response.writeHead(403); return response.end('Forbidden');
+    }
+    const allowedFiles = new Set(['index.html', 'app.js', 'style.css']);
+    const type = contentTypes[path.extname(filePath).toLowerCase()];
+    if (!type || !allowedFiles.has(path.basename(filePath))) { response.writeHead(404); return response.end('Not found'); }
+    fs.readFile(filePath, (error, contents) => {
+        if (error) { response.writeHead(404); return response.end('Not found'); }
+        response.writeHead(200, {'Content-Type': type, 'X-Content-Type-Options': 'nosniff'});
+        response.end(request.method === 'HEAD' ? undefined : contents);
+    });
+});
+
+server.listen(PORT, () => console.log(`여행결 개발 서버 실행 중: http://localhost:${PORT}`));
