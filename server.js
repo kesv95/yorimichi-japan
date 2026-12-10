@@ -51,6 +51,7 @@ function userRecord(user) {
     record.name = user.name;
     record.email = user.email;
     if (!Array.isArray(record.savedDestinations)) record.savedDestinations = [];
+    if (!Array.isArray(record.savedFlights)) record.savedFlights = [];
     users[user.id] = record;
     return record;
 }
@@ -95,6 +96,149 @@ function validDestinationName(value) {
     return typeof value === 'string' && /^[^\u0000-\u001f<>"'&]{1,30}$/.test(value.trim()) ? value.trim() : '';
 }
 
+function persistUsers(response) {
+    try {
+        saveUsers();
+        return true;
+    } catch (error) {
+        console.error('회원 데이터를 파일에 쓰지 못했어요:', error.message);
+        json(response, 500, {error: '저장하지 못했어요. 잠시 후 다시 시도해 주세요.'});
+        return false;
+    }
+}
+
+// 계정에 저장하는 내 혜택 항목. app.js의 saveBenefitProfile()과 같은 키를 써요.
+const BENEFIT_FIELDS = {
+    cardName: 'text', cardCondition: 'text', cardEligible: 'boolean',
+    cardRate: 'number', cardCap: 'number', cardMinSpend: 'number',
+    milesBalance: 'number', mileValue: 'number', miles: 'number',
+    pointsBalance: 'number', pointValue: 'number', points: 'number'
+};
+
+function cleanBenefits(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    const benefits = {};
+    for (const [key, type] of Object.entries(BENEFIT_FIELDS)) {
+        const value = input[key];
+        if (value === undefined) continue;
+        if (type === 'text' && typeof value === 'string' && value.length <= 80) benefits[key] = value.trim();
+        else if (type === 'boolean' && typeof value === 'boolean') benefits[key] = value;
+        else if (type === 'number' && Number.isFinite(value) && value >= 0 && value <= 1e9) benefits[key] = value;
+        else return null;
+    }
+    return benefits;
+}
+
+async function handleBenefits(request, response) {
+    const user = sessionUser(request);
+    if (!user) return json(response, 401, {error: '로그인이 필요해요.'});
+    const record = userRecord(user);
+    if (request.method === 'GET') return json(response, 200, {benefits: record.benefits || null, updatedAt: record.benefitsUpdatedAt || null});
+    if (request.method !== 'PUT') return json(response, 405, {error: '지원하지 않는 요청이에요.'});
+    let body;
+    try { body = await readJsonBody(request); }
+    catch (error) { return json(response, error.status || 400, {error: error.message}); }
+    const benefits = cleanBenefits(body.benefits);
+    if (!benefits) return json(response, 400, {error: '혜택 정보 형식을 확인해 주세요.'});
+    record.benefits = benefits;
+    record.benefitsUpdatedAt = new Date().toISOString();
+    if (!persistUsers(response)) return;
+    return json(response, 200, {benefits, updatedAt: record.benefitsUpdatedAt});
+}
+
+const MAX_SAVED_FLIGHTS = 50;
+const CODE_PATTERN = /^[A-Z0-9]{2,3}$/;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T[\d:.+\-Z]{5,25}$/;
+const shortText = (value, max = 40) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f<>]/.test(value) ? value.trim() : '';
+
+function cleanLeg(leg) {
+    if (!leg || typeof leg !== 'object') return null;
+    const departAt = typeof leg.departAt === 'string' && DATETIME_PATTERN.test(leg.departAt) ? leg.departAt : '';
+    if (!departAt) return null;
+    return {
+        departAt,
+        arriveAt: typeof leg.arriveAt === 'string' && DATETIME_PATTERN.test(leg.arriveAt) ? leg.arriveAt : '',
+        from: CODE_PATTERN.test(leg.from || '') ? leg.from : '',
+        to: CODE_PATTERN.test(leg.to || '') ? leg.to : '',
+        stops: Number.isInteger(leg.stops) && leg.stops >= 0 && leg.stops < 10 ? leg.stops : 0
+    };
+}
+
+function cleanFlight(input) {
+    if (!input || typeof input !== 'object') return null;
+    const tripType = input.tripType === 'oneway' ? 'oneway' : 'round';
+    const outbound = cleanLeg(input.outbound);
+    const inbound = tripType === 'round' ? cleanLeg(input.inbound) : null;
+    const amount = Number(input.amount);
+    const adults = Number(input.adults);
+    const flight = {
+        origin: /^[A-Z]{3}$/.test(input.origin || '') ? input.origin : '',
+        destination: /^[A-Z]{3}$/.test(input.destination || '') ? input.destination : '',
+        destinationCity: shortText(input.destinationCity, 20),
+        tripType,
+        departureDate: DATE_PATTERN.test(input.departureDate || '') ? input.departureDate : '',
+        returnDate: tripType === 'round' && DATE_PATTERN.test(input.returnDate || '') ? input.returnDate : '',
+        adults: Number.isInteger(adults) && adults >= 1 && adults <= 9 ? adults : 1,
+        airline: shortText(input.airline, 40),
+        airlineCode: CODE_PATTERN.test(input.airlineCode || '') ? input.airlineCode : '',
+        flightNumber: /^[A-Z0-9]{2,8}$/.test(input.flightNumber || '') ? input.flightNumber : '',
+        amount: Number.isFinite(amount) && amount > 0 && amount < 1e9 ? Math.round(amount) : 0,
+        currency: input.currency === 'KRW' ? 'KRW' : '',
+        outbound,
+        inbound,
+        bookingUrl: typeof input.bookingUrl === 'string' && input.bookingUrl.length <= 2000 && input.bookingUrl.startsWith('https://www.aviasales.com/') ? input.bookingUrl : ''
+    };
+    if (!flight.origin || !flight.destination || !flight.departureDate || !flight.outbound || !flight.amount || !flight.currency || (tripType === 'round' && (!flight.returnDate || !flight.inbound))) return null;
+    return flight;
+}
+
+const sameFlight = (a, b) => a.origin === b.origin && a.destination === b.destination && a.airlineCode === b.airlineCode
+    && a.flightNumber === b.flightNumber && a.outbound?.departAt === b.outbound?.departAt && (a.inbound?.departAt || '') === (b.inbound?.departAt || '');
+
+async function handleSavedFlights(request, response) {
+    const user = sessionUser(request);
+    if (!user) return json(response, 401, {error: '관심 항공권을 저장하려면 로그인이 필요해요.'});
+    const record = userRecord(user);
+    if (request.method === 'GET') return json(response, 200, {savedFlights: record.savedFlights});
+    let body;
+    try { body = await readJsonBody(request); }
+    catch (error) { return json(response, error.status || 400, {error: error.message}); }
+
+    if (request.method === 'POST') {
+        const flight = cleanFlight(body.flight);
+        if (!flight) return json(response, 400, {error: '저장할 항공권 정보를 확인해 주세요.'});
+        if (!record.savedFlights.some(item => sameFlight(item, flight))) {
+            if (record.savedFlights.length >= MAX_SAVED_FLIGHTS) {
+                return json(response, 409, {error: `관심 항공권은 최대 ${MAX_SAVED_FLIGHTS}개까지 저장할 수 있어요.`});
+            }
+            record.savedFlights.unshift({id: crypto.randomBytes(8).toString('hex'), ...flight, savedAt: new Date().toISOString()});
+        }
+    } else if (request.method === 'DELETE') {
+        if (typeof body.id !== 'string' || !/^[a-f0-9]{16}$/.test(body.id)) return json(response, 400, {error: '삭제할 항공권을 확인해 주세요.'});
+        record.savedFlights = record.savedFlights.filter(item => item.id !== body.id);
+    } else {
+        return json(response, 405, {error: '지원하지 않는 요청이에요.'});
+    }
+    if (!persistUsers(response)) return;
+    return json(response, 200, {savedFlights: record.savedFlights});
+}
+
+async function handleDeleteAccount(request, response) {
+    const user = sessionUser(request);
+    if (!user) return json(response, 401, {error: '로그인이 필요해요.'});
+    try { await readJsonBody(request); }
+    catch (error) { return json(response, error.status || 400, {error: error.message}); }
+    const users = loadUsers();
+    delete users[user.id];
+    if (!persistUsers(response)) return;
+    for (const [sessionId, session] of sessions) {
+        if (session.user?.id === user.id) sessions.delete(sessionId);
+    }
+    setCookie(response, 'yj_session', '', 0);
+    return json(response, 200, {ok: true});
+}
+
 async function handleSavedDestinations(request, response) {
     const user = sessionUser(request);
     if (!user) return json(response, 401, {error: '여행지를 저장하려면 로그인이 필요해요.'});
@@ -119,12 +263,7 @@ async function handleSavedDestinations(request, response) {
     } else {
         return json(response, 405, {error: '지원하지 않는 요청이에요.'});
     }
-    try {
-        saveUsers();
-    } catch (error) {
-        console.error('저장 여행지를 파일에 쓰지 못했어요:', error.message);
-        return json(response, 500, {error: '여행지를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.'});
-    }
+    if (!persistUsers(response)) return;
     return json(response, 200, {savedDestinations: record.savedDestinations});
 }
 
@@ -470,6 +609,9 @@ const server = http.createServer(async (request, response) => {
         return json(response, 200, {user: sessionUser(request)});
     }
     if (url.pathname === '/api/me/saved-destinations') return handleSavedDestinations(request, response);
+    if (url.pathname === '/api/me/benefits') return handleBenefits(request, response);
+    if (url.pathname === '/api/me/saved-flights') return handleSavedFlights(request, response);
+    if (url.pathname === '/api/me' && request.method === 'DELETE') return handleDeleteAccount(request, response);
     if (url.pathname === '/auth/logout' && request.method === 'POST') {
         const sessionId = parseCookies(request).yj_session;
         if (sessionId) sessions.delete(sessionId);

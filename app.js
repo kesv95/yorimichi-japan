@@ -769,6 +769,16 @@ const costInputs = {
     bagInput: 'bags', seatInput: 'seats', feeInput: 'fees', transportInput: 'transport',
     hotelInput: 'hotel', cardRateInput: 'cardRate', milesInput: 'miles', pointsInput: 'points'
 };
+let benefitSyncTimer = null;
+function benefitProfile() {
+    return {
+        cardName: benefitState.cardName, cardRate: benefitState.cardRate, cardCap: benefitState.cardCap,
+        cardMinSpend: benefitState.cardMinSpend, cardCondition: benefitState.cardCondition,
+        cardEligible: benefitState.cardEligible,
+        milesBalance: benefitState.milesBalance, mileValue: benefitState.mileValue, miles: benefitState.miles,
+        pointsBalance: benefitState.pointsBalance, pointValue: benefitState.pointValue, points: benefitState.points
+    };
+}
 function saveBenefitProfile() {
     const profile = {
         cardName: benefitState.cardName, cardRate: benefitState.cardRate, cardCap: benefitState.cardCap,
@@ -779,6 +789,9 @@ function saveBenefitProfile() {
     };
     try { localStorage.setItem(benefitStorageKey, JSON.stringify(profile)); }
     catch (error) { toast('브라우저 저장 공간에 혜택을 저장하지 못했어요.'); }
+    // 로그인한 회원은 계정에도 저장해요. 연속 입력은 잠시 모았다가 한 번에 보내요.
+    clearTimeout(benefitSyncTimer);
+    benefitSyncTimer = setTimeout(() => uploadBenefitsToAccount(), 800);
 }
 
 function syncBenefitForm(skipInputId = '') {
@@ -1101,7 +1114,17 @@ function renderFlightOffers(offers, searchedAt, searchCriteria) {
         action.className = 'flight-offer-select';
         action.textContent = `선택 · ₩ ${money(offer.amount)}`;
         action.addEventListener('click', () => selectFlightOffer(offer, searchCriteria, searchedAt));
-        item.append(details, action);
+        const actions = document.createElement('div');
+        actions.className = 'flight-offer-actions';
+        const snapshot = flightSnapshot(offer, searchCriteria);
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.className = 'flight-offer-save';
+        save.dataset.flightKey = flightKey(snapshot);
+        renderFlightSaveButton(save);
+        save.addEventListener('click', () => toggleSavedFlight(snapshot));
+        actions.append(action, save);
+        item.append(details, actions);
         flightResults.append(item);
     });
 }
@@ -1203,7 +1226,10 @@ document.querySelector('#flightSearchForm').addEventListener('submit', async eve
             date: payload.searchedAt ? new Date(payload.searchedAt) : new Date(),
             label: (payload.searchedAt ? new Date(payload.searchedAt) : new Date()).toLocaleString('ko-KR', {dateStyle: 'medium', timeStyle: 'short'})
         };
-        renderFlightOffers(payload.offers || [], searchedAt, Object.fromEntries(params));
+        renderFlightOffers(payload.offers || [], searchedAt, {
+            ...Object.fromEntries(params),
+            destinationCity: destinationAirportSelect.selectedOptions[0]?.dataset.city || ''
+        });
     } catch (error) {
         flightResults.classList.add('has-message');
         flightResults.textContent = error.message || '항공권 검색을 완료하지 못했어요.';
@@ -1245,6 +1271,7 @@ function renderGoogleProfile(user) {
         profileButton.title = `마이페이지 · ${user.email}`;
     } else {
         if (savedDestinations.length) setSavedDestinations([]);
+        if (savedFlights.length) setSavedFlights([]);
         profileLabel.textContent = 'Google로 로그인';
         profileButton.setAttribute('aria-label', 'Google로 로그인');
         profileButton.removeAttribute('title');
@@ -1354,6 +1381,8 @@ function renderMyPage() {
         card.append(image, body, actions);
         return card;
     }));
+    renderMyBenefits();
+    renderMySavedFlights();
 }
 
 function showFlightsFor(city) {
@@ -1375,8 +1404,10 @@ async function openMyPage() {
     }
     renderMyPage();
     if (!myPageDialog.open) myPageDialog.showModal();
-    try { setSavedDestinations(await savedDestinationsRequest('GET')); }
-    catch (error) {
+    try {
+        setSavedDestinations(await savedDestinationsRequest('GET'));
+        setSavedFlights(await accountRequest('/api/me/saved-flights', 'GET').then(payload => payload.savedFlights));
+    } catch (error) {
         if (error.status === 401) { myPageDialog.close(); askLogin(); }
         else toast(error.message);
     }
@@ -1429,6 +1460,10 @@ async function loadGoogleProfile() {
         renderGoogleProfile(null);
     }
     if (!googleUser) return;
+    syncBenefitsFromAccount();
+    accountRequest('/api/me/saved-flights', 'GET')
+        .then(payload => setSavedFlights(payload.savedFlights))
+        .catch(error => console.warn('관심 항공권을 불러오지 못했어요.', error));
     try {
         setSavedDestinations(await savedDestinationsRequest('GET'));
         // 로그인 전에 저장하려던 여행지가 있으면 로그인 직후 저장해요.
@@ -1442,6 +1477,264 @@ async function loadGoogleProfile() {
         console.warn('저장한 여행지를 불러오지 못했어요.', error);
     }
 }
+
+// ===== 계정 공통 요청 =====
+async function accountRequest(url, method, body) {
+    const response = await fetch(url, {
+        method,
+        credentials: 'same-origin',
+        headers: body ? {'Content-Type': 'application/json'} : {},
+        body: body ? JSON.stringify(body) : undefined
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+        renderGoogleProfile(null);
+        throw Object.assign(new Error(payload.error || '로그인이 필요해요.'), {status: 401});
+    }
+    if (!response.ok) throw new Error(payload.error || '요청을 처리하지 못했어요.');
+    return payload;
+}
+
+// ===== 내 혜택 계정 저장 =====
+let benefitsUpdatedAt = null;
+
+async function uploadBenefitsToAccount() {
+    if (!googleUser) return;
+    try {
+        const payload = await accountRequest('/api/me/benefits', 'PUT', {benefits: benefitProfile()});
+        benefitsUpdatedAt = payload.updatedAt;
+        if (myPageDialog.open) renderMyBenefits();
+    } catch (error) {
+        if (error.status !== 401) toast(`혜택을 계정에 저장하지 못했어요. ${error.message}`);
+    }
+}
+
+async function syncBenefitsFromAccount() {
+    try {
+        const payload = await accountRequest('/api/me/benefits', 'GET');
+        if (payload.benefits) {
+            // 계정에 저장된 혜택이 있으면 그 값을 이 브라우저에도 적용해요.
+            Object.assign(benefitState, payload.benefits);
+            benefitsUpdatedAt = payload.updatedAt;
+            try { localStorage.setItem(benefitStorageKey, JSON.stringify(benefitProfile())); } catch { /* 무시 */ }
+            syncBenefitForm();
+            refreshTotal();
+        } else if (localStorage.getItem(benefitStorageKey)) {
+            // 처음 로그인했을 때는 이 브라우저에 있던 혜택을 계정으로 옮겨요.
+            await uploadBenefitsToAccount();
+        }
+        if (myPageDialog.open) renderMyBenefits();
+    } catch (error) {
+        console.warn('계정 혜택을 불러오지 못했어요.', error);
+    }
+}
+
+function renderMyBenefits() {
+    const list = document.getElementById('myBenefitList');
+    const rows = [
+        ['카드', `${benefitState.cardName || '미설정'} · ${benefitState.cardRate}% 할인 · 최대 ₩ ${money(benefitState.cardCap)} · 조건 ${benefitState.cardEligible ? '충족' : '미충족'}`],
+        ['마일리지', `${money(benefitState.milesBalance)}마일 보유 · 1마일 ₩ ${money(benefitState.mileValue)} · 이번 결제 ${money(benefitState.miles)}마일 사용`],
+        ['포인트', `${money(benefitState.pointsBalance)}포인트 보유 · 1포인트 ₩ ${money(benefitState.pointValue)} · 이번 결제 ${money(benefitState.points)}포인트 사용`]
+    ];
+    list.replaceChildren(...rows.map(([label, value]) => {
+        const row = document.createElement('div');
+        const dt = document.createElement('dt');
+        dt.textContent = label;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        row.append(dt, dd);
+        return row;
+    }));
+    const date = benefitsUpdatedAt ? new Date(benefitsUpdatedAt) : null;
+    document.getElementById('myBenefitStatus').textContent = date && !Number.isNaN(date.getTime())
+        ? `계정에 저장됨 · ${date.toLocaleString('ko-KR', {dateStyle: 'medium', timeStyle: 'short'})}`
+        : '아직 계정에 저장되지 않았어요. 혜택을 수정하면 계정에 저장돼요.';
+}
+
+document.getElementById('myBenefitEdit').addEventListener('click', () => {
+    myPageDialog.close();
+    openBenefitDialog('profileCardName');
+});
+
+// ===== 관심 항공권 =====
+let savedFlights = [];
+
+function flightSnapshot(offer, criteria) {
+    const departureDate = offerDate(offer.outbound?.departAt) || criteria.departureDate;
+    const oneWay = !offer.inbound;
+    return {
+        origin: criteria.origin,
+        destination: criteria.destination,
+        destinationCity: criteria.destinationCity || '',
+        tripType: oneWay ? 'oneway' : 'round',
+        departureDate,
+        returnDate: oneWay ? '' : (offerDate(offer.inbound?.departAt) || criteria.returnDate || ''),
+        adults: Number(criteria.adults) || 1,
+        airline: offer.airline,
+        airlineCode: offer.airlineCode,
+        flightNumber: offer.flightNumber || '',
+        amount: offer.amount,
+        currency: offer.currency,
+        outbound: offer.outbound,
+        inbound: offer.inbound || null,
+        bookingUrl: offer.bookingUrl || ''
+    };
+}
+
+const flightKey = flight => [flight.origin, flight.destination, flight.airlineCode, flight.flightNumber, flight.outbound?.departAt, flight.inbound?.departAt || ''].join('|');
+
+function renderFlightSaveButton(button) {
+    const saved = savedFlights.some(item => flightKey(item) === button.dataset.flightKey);
+    button.textContent = saved ? '★ 관심 항공권' : '☆ 관심 저장';
+    button.classList.toggle('saved', saved);
+    button.setAttribute('aria-pressed', String(saved));
+}
+
+function setSavedFlights(list) {
+    savedFlights = Array.isArray(list) ? list : [];
+    document.querySelectorAll('.flight-offer-save').forEach(renderFlightSaveButton);
+    if (myPageDialog.open) renderMySavedFlights();
+}
+
+async function toggleSavedFlight(snapshot) {
+    if (!googleUser) {
+        document.getElementById('loginRequiredMessage').textContent = '관심 항공권을 저장하려면 로그인해 주세요. 저장한 항공권은 마이페이지에서 가격을 다시 확인할 수 있어요.';
+        loginRequiredDialog.showModal();
+        return;
+    }
+    const existing = savedFlights.find(item => flightKey(item) === flightKey(snapshot));
+    try {
+        const payload = existing
+            ? await accountRequest('/api/me/saved-flights', 'DELETE', {id: existing.id})
+            : await accountRequest('/api/me/saved-flights', 'POST', {flight: snapshot});
+        setSavedFlights(payload.savedFlights);
+        toast(existing ? '관심 항공권에서 뺐어요.' : '관심 항공권으로 저장했어요. 마이페이지에서 가격을 다시 확인할 수 있어요.');
+    } catch (error) {
+        if (error.status === 401) loginRequiredDialog.showModal();
+        else toast(error.message);
+    }
+}
+
+function airportLabel(code) {
+    const option = [...originAirportSelect.options].find(item => item.value === code);
+    return option ? option.textContent.split(' (')[0] : code;
+}
+
+async function checkSavedFlightPrice(flight, output, button) {
+    if (flight.departureDate < dateInputValue(new Date())) {
+        output.textContent = '출발일이 지난 항공권이에요.';
+        return;
+    }
+    button.disabled = true;
+    output.textContent = '현재 가격을 확인하는 중…';
+    try {
+        const params = new URLSearchParams({
+            origin: flight.origin, destination: flight.destination, departureDate: flight.departureDate,
+            adults: String(flight.adults), tripType: flight.tripType
+        });
+        if (flight.tripType === 'round') params.set('returnDate', flight.returnDate);
+        const response = await fetch(`/api/flights?${params}`);
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || '가격을 확인하지 못했어요.');
+        const offers = (payload.offers || []).filter(item => item.currency === 'KRW');
+        const same = offers.find(item => flightKey(flightSnapshot(item, flight)) === flightKey(flight));
+        if (same) {
+            const diff = same.amount - flight.amount;
+            output.textContent = diff === 0
+                ? `현재 ₩ ${money(same.amount)} · 저장할 때와 같아요`
+                : `현재 ₩ ${money(same.amount)} · 저장할 때보다 ₩ ${money(Math.abs(diff))} ${diff < 0 ? '내렸어요 ▼' : '올랐어요 ▲'}`;
+            output.className = `my-flight-price ${diff < 0 ? 'down' : diff > 0 ? 'up' : ''}`;
+        } else if (offers.length) {
+            const cheapest = Math.min(...offers.map(item => item.amount));
+            output.textContent = `같은 항공편 운임은 지금 없어요 · 같은 노선 현재 최저 ₩ ${money(cheapest)}`;
+        } else {
+            output.textContent = '지금은 이 노선·날짜의 운임 데이터가 없어요.';
+        }
+    } catch (error) {
+        output.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function renderMySavedFlights() {
+    const list = document.getElementById('myFlightList');
+    document.getElementById('myFlightCount').textContent = savedFlights.length;
+    document.getElementById('myFlightEmpty').hidden = savedFlights.length > 0;
+    list.replaceChildren(...savedFlights.map(flight => {
+        const card = document.createElement('article');
+        card.className = 'my-flight-card';
+        const head = document.createElement('div');
+        head.className = 'my-flight-head';
+        const route = document.createElement('b');
+        route.textContent = `${airportLabel(flight.origin)} ${flight.tripType === 'oneway' ? '→' : '↔'} ${flight.destinationCity || flight.destination} (${flight.destination})`;
+        const type = document.createElement('span');
+        type.textContent = `${flight.tripType === 'oneway' ? '편도' : '왕복'} · ${flight.adults}인`;
+        head.append(route, type);
+        const detail = document.createElement('p');
+        const legs = [`가는 편 ${formatFlightTime(flight.outbound?.departAt)}`];
+        if (flight.inbound) legs.push(`오는 편 ${formatFlightTime(flight.inbound.departAt)}`);
+        detail.textContent = `${flight.airline}${flight.flightNumber ? ` ${flight.flightNumber}` : ''} · ${legs.join(' · ')}`;
+        const saved = document.createElement('small');
+        const savedDate = new Date(flight.savedAt);
+        saved.textContent = `저장할 때 ₩ ${money(flight.amount)}${Number.isNaN(savedDate.getTime()) ? '' : ` · ${savedDate.toLocaleDateString('ko-KR')} 저장`}`;
+        const price = document.createElement('p');
+        price.className = 'my-flight-price';
+        const actions = document.createElement('div');
+        actions.className = 'my-saved-actions';
+        const check = document.createElement('button');
+        check.type = 'button';
+        check.className = 'my-saved-flight';
+        check.textContent = '현재 가격 확인';
+        check.addEventListener('click', () => checkSavedFlightPrice(flight, price, check));
+        actions.append(check);
+        if (flight.bookingUrl) {
+            const book = document.createElement('a');
+            book.className = 'my-flight-book';
+            book.href = flight.bookingUrl;
+            book.target = '_blank';
+            book.rel = 'noopener noreferrer';
+            book.textContent = '예약 페이지 ↗';
+            actions.append(book);
+        }
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = '삭제';
+        remove.addEventListener('click', async () => {
+            try {
+                setSavedFlights((await accountRequest('/api/me/saved-flights', 'DELETE', {id: flight.id})).savedFlights);
+                toast('관심 항공권을 삭제했어요.');
+            } catch (error) {
+                toast(error.message);
+            }
+        });
+        actions.append(remove);
+        card.append(head, detail, saved, price, actions);
+        return card;
+    }));
+}
+
+// ===== 회원 탈퇴 =====
+const deleteAccountDialog = document.getElementById('deleteAccountDialog');
+document.getElementById('openDeleteAccount').addEventListener('click', () => deleteAccountDialog.showModal());
+document.getElementById('cancelDeleteAccount').addEventListener('click', () => deleteAccountDialog.close());
+document.getElementById('closeDeleteAccount').addEventListener('click', () => deleteAccountDialog.close());
+document.getElementById('confirmDeleteAccount').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        await accountRequest('/api/me', 'DELETE', {});
+        deleteAccountDialog.close();
+        myPageDialog.close();
+        benefitsUpdatedAt = null;
+        renderGoogleProfile(null);
+        toast('회원 탈퇴가 완료됐어요. 계정에 저장된 정보를 모두 삭제했어요.');
+    } catch (error) {
+        toast(error.message);
+    } finally {
+        button.disabled = false;
+    }
+});
 
 loadGoogleProfile();
 syncBenefitForm();

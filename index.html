@@ -262,6 +262,22 @@
             <p class="my-page-empty" id="mySavedEmpty">아직 저장한 여행지가 없어요. 여행지 카드의 ♡를 눌러 저장해 보세요.</p>
             <div class="my-saved-list" id="mySavedList"></div>
         </section>
+        <section class="my-page-saved" aria-labelledby="myFlightTitle">
+            <h3 id="myFlightTitle">관심 항공권 <span id="myFlightCount">0</span></h3>
+            <p class="my-page-empty" id="myFlightEmpty">아직 저장한 항공권이 없어요. 항공권 검색 결과에서 ☆ 관심 저장을 눌러 보세요.</p>
+            <div class="my-flight-list" id="myFlightList"></div>
+        </section>
+        <section class="my-page-saved my-benefits" aria-labelledby="myBenefitTitle">
+            <div class="my-section-head"><h3 id="myBenefitTitle">내 혜택</h3><button type="button" class="my-section-action" id="myBenefitEdit">혜택 수정</button></div>
+            <dl class="my-benefit-list" id="myBenefitList"></dl>
+            <small class="my-benefit-status" id="myBenefitStatus"></small>
+        </section>
+        <div class="my-page-footer"><button type="button" class="my-delete-account" id="openDeleteAccount">회원 탈퇴</button></div>
+    </dialog>
+    <dialog class="benefit-dialog login-required-dialog" id="deleteAccountDialog" aria-labelledby="deleteAccountTitle">
+        <div class="benefit-dialog-head"><h2 id="deleteAccountTitle">회원 탈퇴</h2><button class="dialog-close" id="closeDeleteAccount" type="button" aria-label="닫기">×</button></div>
+        <p class="benefit-dialog-note">탈퇴하면 요리미치 계정에 저장된 여행지, 관심 항공권, 내 혜택 정보가 모두 바로 삭제되고 되돌릴 수 없어요. Google 계정 자체는 삭제되지 않아요. 이 브라우저에 따로 남아 있는 혜택 설정은 그대로 남아요.</p>
+        <div class="benefit-dialog-actions"><button type="button" class="dialog-cancel" id="cancelDeleteAccount">취소</button><button type="button" class="dialog-danger" id="confirmDeleteAccount">탈퇴하고 모두 삭제</button></div>
     </dialog>
     <dialog class="benefit-dialog login-required-dialog" id="loginRequiredDialog" aria-labelledby="loginRequiredTitle">
         <div class="benefit-dialog-head"><h2 id="loginRequiredTitle">로그인이 필요해요</h2><button class="dialog-close" id="closeLoginRequired" type="button" aria-label="닫기">×</button></div>
