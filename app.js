@@ -1394,6 +1394,10 @@ document.getElementById('cancelLoginRequired').addEventListener('click', () => {
 });
 document.getElementById('confirmLoginRequired').addEventListener('click', () => window.location.assign('/auth/google'));
 window.addEventListener('hashchange', () => { if (window.location.hash === '#mypage') openMyPage(); });
+document.getElementById('myPageNavLink').addEventListener('click', event => {
+    event.preventDefault();
+    openMyPage();
+});
 
 logoutButton.addEventListener('click', async () => {
     try {
