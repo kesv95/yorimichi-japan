@@ -990,16 +990,60 @@ const flightDestinationCodes = [
     ['아키타', 'AXT'], ['도야마', 'TOY'], ['요나고', 'YGJ'], ['사가', 'HSG'], ['도쿠시마', 'TKS']
 ];
 const destinationAirportSelect = document.querySelector('#destinationAirport');
-flightDestinationCodes.forEach(([city, code]) => {
-    const option = document.createElement('option');
-    option.value = code;
-    option.textContent = `${city} (${code})`;
-    option.dataset.city = city;
-    destinationAirportSelect.append(option);
-});
-destinationAirportSelect.value = 'TYO';
+const originAirportSelect = document.querySelector('#originAirport');
+// 출발 공항별 직항 도착 공항 코드. 노선 정보를 못 불러오면 null이고, 그때는 모든 도착지를 보여줘요.
+let flightRoutesByOrigin = null;
+
+function renderDestinationOptions() {
+    const previousCity = destinationAirportSelect.selectedOptions[0]?.dataset.city;
+    const available = flightRoutesByOrigin?.get(originAirportSelect.value);
+    const cities = flightDestinationCodes.filter(([, code]) => !available || available.has(code));
+    destinationAirportSelect.replaceChildren(...cities.map(([city, code]) => {
+        const option = document.createElement('option');
+        option.value = code;
+        option.textContent = `${city} (${code})`;
+        option.dataset.city = city;
+        return option;
+    }));
+    const keep = [...destinationAirportSelect.options].find(option => option.dataset.city === previousCity)
+        || [...destinationAirportSelect.options].find(option => option.value === 'TYO');
+    if (keep) keep.selected = true;
+}
+
+function applyFlightRoutes(data) {
+    const origins = (data?.origins || []).filter(item => /^[A-Z]{3}$/.test(item.code) && Array.isArray(item.destinations) && item.destinations.length);
+    if (!origins.length) return false;
+    const previousOrigin = originAirportSelect.value;
+    flightRoutesByOrigin = new Map(origins.map(item => [item.code, new Set(item.destinations)]));
+    originAirportSelect.replaceChildren(...origins.map(item => {
+        const option = document.createElement('option');
+        option.value = item.code;
+        option.textContent = `${item.name || item.code} (${item.code})`;
+        return option;
+    }));
+    originAirportSelect.value = flightRoutesByOrigin.has(previousOrigin) ? previousOrigin : origins[0].code;
+    renderDestinationOptions();
+    updateFlightRouteSummary();
+    if (originAirportSelect.value !== previousOrigin) updateTransportEstimate(false);
+    return true;
+}
+
+async function loadFlightRoutes() {
+    for (const source of ['/api/routes', 'routes-kr-jp.json']) {
+        try {
+            const response = await fetch(source, {headers: {Accept: 'application/json'}});
+            if (response.ok && applyFlightRoutes(await response.json())) return;
+        } catch {
+            // 다음 경로로 다시 시도해요.
+        }
+    }
+}
+
+renderDestinationOptions();
+originAirportSelect.addEventListener('change', renderDestinationOptions);
 ['#originAirport', '#destinationAirport', '#adultCount'].forEach(selector => document.querySelector(selector).addEventListener('change', updateFlightRouteSummary));
 updateFlightRouteSummary();
+loadFlightRoutes();
 const flightResults = document.querySelector('#flightResults');
 const flightSearchButton = document.querySelector('#flightSearchButton');
 

@@ -102,6 +102,107 @@ function normalizeOffer(item, index, currency) {
     };
 }
 
+// 한국 국제공항 → 일본 공항 직항 노선 목록
+// 공항 쌍마다 Travelpayouts에서 최근 직항 운임이 있는지 확인해 실제로 검색되는 노선만 남겨요.
+const KOREAN_ORIGINS = [
+    ['ICN', '인천'], ['GMP', '김포'], ['PUS', '부산(김해)'], ['CJU', '제주'],
+    ['TAE', '대구'], ['CJJ', '청주'], ['MWX', '무안'], ['YNY', '양양']
+];
+// app.js의 flightDestinationCodes에 쓰인 일본 공항(도시) 코드와 같게 유지하세요.
+const JAPAN_DESTINATION_CODES = [
+    'TYO', 'HND', 'KIX', 'CTS', 'KMQ', 'FUK', 'NGO', 'OKA', 'NGS', 'HIJ', 'SDJ', 'UKB', 'MYJ', 'KMJ', 'KOJ', 'AOJ', 'AKJ',
+    'HKD', 'OBO', 'FSZ', 'OKJ', 'KIJ', 'KKJ', 'TAK', 'OIT', 'KMI', 'ISG', 'SHI', 'AXT', 'TOY', 'YGJ', 'HSG', 'TKS'
+];
+const ROUTES_SEED_FILE = path.join(ROOT, 'routes-kr-jp.json');
+const ROUTES_CACHE_FILE = path.join(ROOT, '.cache', 'routes-kr-jp.json');
+const ROUTES_TTL_MS = 24 * 60 * 60 * 1000;
+let routesData = null;
+let routesBuild = null;
+
+function readRoutesFile(file) {
+    try {
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return Array.isArray(data.origins) && data.origins.length ? data : null;
+    } catch {
+        return null;
+    }
+}
+
+async function hasDirectFare(origin, destination, token) {
+    const search = new URL('https://api.travelpayouts.com/aviasales/v3/prices_for_dates');
+    search.search = new URLSearchParams({origin, destination, one_way: 'true', direct: 'true', currency: 'krw', sorting: 'price', limit: '1'});
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+        const apiResponse = await fetch(search, {
+            headers: {'X-Access-Token': token, 'Accept-Encoding': 'gzip, deflate'},
+            signal: AbortSignal.timeout(20000)
+        });
+        if (apiResponse.status === 429) {
+            await new Promise(resolve => setTimeout(resolve, 1500 * (attempt + 1)));
+            continue;
+        }
+        if (apiResponse.status === 401 || apiResponse.status === 403) throw new Error('Travelpayouts 인증 실패');
+        const payload = await apiResponse.json().catch(() => ({}));
+        return apiResponse.ok && Array.isArray(payload.data) && payload.data.length > 0;
+    }
+    throw new Error('Travelpayouts 요청 한도 초과');
+}
+
+async function buildRoutes() {
+    const token = process.env.TRAVELPAYOUTS_TOKEN;
+    if (!token || token === 'your_api_token') throw new Error('TRAVELPAYOUTS_TOKEN이 없어요.');
+    const pairs = KOREAN_ORIGINS.flatMap(([origin]) => JAPAN_DESTINATION_CODES.map(destination => [origin, destination]));
+    const found = new Map(KOREAN_ORIGINS.map(([origin]) => [origin, []]));
+    let next = 0;
+    let failures = 0;
+    async function worker() {
+        while (next < pairs.length) {
+            const [origin, destination] = pairs[next++];
+            try {
+                if (await hasDirectFare(origin, destination, token)) found.get(origin).push(destination);
+            } catch (error) {
+                failures += 1;
+                if (/인증/.test(error.message)) throw error;
+            }
+        }
+    }
+    await Promise.all(Array.from({length: 6}, worker));
+    if (failures > pairs.length / 4) throw new Error(`노선 확인 요청 ${failures}건이 실패했어요.`);
+    const origins = KOREAN_ORIGINS
+        .map(([code, name]) => ({code, name, destinations: JAPAN_DESTINATION_CODES.filter(item => found.get(code).includes(item))}))
+        .filter(item => item.destinations.length);
+    if (!origins.length) throw new Error('확인된 노선이 없어요.');
+    return {source: 'Travelpayouts', updatedAt: new Date().toISOString(), origins};
+}
+
+function refreshRoutes() {
+    if (routesBuild) return routesBuild;
+    routesBuild = buildRoutes()
+        .then(data => {
+            routesData = data;
+            fs.mkdirSync(path.dirname(ROUTES_CACHE_FILE), {recursive: true});
+            fs.writeFileSync(ROUTES_CACHE_FILE, JSON.stringify(data, null, 2));
+            console.log(`한일 직항 노선 갱신 완료: 출발 공항 ${data.origins.length}곳`);
+            return data;
+        })
+        .catch(error => {
+            console.warn(`한일 직항 노선을 갱신하지 못했어요: ${error.message}`);
+            return routesData;
+        })
+        .finally(() => { routesBuild = null; });
+    return routesBuild;
+}
+
+async function getRoutes() {
+    if (!routesData) routesData = readRoutesFile(ROUTES_CACHE_FILE) || readRoutesFile(ROUTES_SEED_FILE);
+    const stale = !routesData || Date.now() - Date.parse(routesData.updatedAt || 0) > ROUTES_TTL_MS;
+    if (stale) {
+        const building = refreshRoutes();
+        // 저장된 목록이 하나도 없을 때만 갱신이 끝날 때까지 기다려요.
+        if (!routesData) return building;
+    }
+    return routesData;
+}
+
 async function searchFlights(url, response) {
     const origin = (url.searchParams.get('origin') || '').toUpperCase();
     const destination = (url.searchParams.get('destination') || '').toUpperCase();
@@ -194,7 +295,7 @@ async function searchFlights(url, response) {
     }
 }
 
-const contentTypes = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml'};
+const contentTypes = {'.json': 'application/json; charset=utf-8', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml'};
 const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
     if (url.pathname === '/auth/google' && request.method === 'GET') {
@@ -275,6 +376,10 @@ const server = http.createServer(async (request, response) => {
         return json(response, 200, {ok: true});
     }
     if (url.pathname === '/api/flights' && request.method === 'GET') return searchFlights(url, response);
+    if (url.pathname === '/api/routes' && request.method === 'GET') {
+        const data = await getRoutes();
+        return data ? json(response, 200, data) : json(response, 503, {error: '노선 정보를 불러오지 못했어요.'});
+    }
     if (url.pathname.startsWith('/api/')) return json(response, 404, {error: 'API 경로를 찾을 수 없어요.'});
     if (request.method !== 'GET' && request.method !== 'HEAD') return json(response, 405, {error: '지원하지 않는 요청이에요.'});
 
@@ -287,7 +392,7 @@ const server = http.createServer(async (request, response) => {
     if (relative.startsWith('..') || path.isAbsolute(relative) || path.basename(filePath).startsWith('.')) {
         response.writeHead(403); return response.end('Forbidden');
     }
-    const allowedFiles = new Set(['index.html', 'app.js', 'style.css']);
+    const allowedFiles = new Set(['index.html', 'app.js', 'style.css', 'routes-kr-jp.json']);
     const type = contentTypes[path.extname(filePath).toLowerCase()];
     if (!type || !allowedFiles.has(path.basename(filePath))) { response.writeHead(404); return response.end('Not found'); }
     fs.readFile(filePath, (error, contents) => {
@@ -297,4 +402,20 @@ const server = http.createServer(async (request, response) => {
     });
 });
 
-server.listen(PORT, () => console.log(`요리미치 개발 서버 실행 중: http://localhost:${PORT}`));
+if (process.argv.includes('--build-routes')) {
+    // npm run build-routes: 저장소에 함께 올리는 기본 노선 파일(routes-kr-jp.json)을 새로 만들어요.
+    buildRoutes()
+        .then(data => {
+            fs.writeFileSync(ROUTES_SEED_FILE, `${JSON.stringify(data, null, 2)}\n`);
+            console.log(`routes-kr-jp.json 저장 완료: ${data.origins.map(item => `${item.code} ${item.destinations.length}곳`).join(', ')}`);
+        })
+        .catch(error => {
+            console.error(error.message);
+            process.exitCode = 1;
+        });
+} else {
+    server.listen(PORT, () => {
+        console.log(`요리미치 개발 서버 실행 중: http://localhost:${PORT}`);
+        getRoutes().catch(() => {});
+    });
+}

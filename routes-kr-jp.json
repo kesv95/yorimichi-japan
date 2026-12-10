@@ -1,0 +1,89 @@
+{
+  "source": "Travelpayouts",
+  "updatedAt": "2026-12-10T06:39:54.731Z",
+  "origins": [
+    {
+      "code": "ICN",
+      "name": "인천",
+      "destinations": [
+        "TYO",
+        "HND",
+        "KIX",
+        "CTS",
+        "KMQ",
+        "FUK",
+        "NGO",
+        "OKA",
+        "NGS",
+        "HIJ",
+        "SDJ",
+        "UKB",
+        "MYJ",
+        "KMJ",
+        "KOJ",
+        "AOJ",
+        "FSZ",
+        "KIJ",
+        "KKJ",
+        "TAK",
+        "OIT",
+        "KMI",
+        "ISG"
+      ]
+    },
+    {
+      "code": "GMP",
+      "name": "김포",
+      "destinations": [
+        "TYO",
+        "HND",
+        "KIX",
+        "NGO"
+      ]
+    },
+    {
+      "code": "PUS",
+      "name": "부산(김해)",
+      "destinations": [
+        "TYO",
+        "HND",
+        "KIX",
+        "CTS",
+        "FUK",
+        "NGO",
+        "OKA",
+        "KMJ",
+        "FSZ",
+        "TAK"
+      ]
+    },
+    {
+      "code": "CJU",
+      "name": "제주",
+      "destinations": [
+        "TYO",
+        "KIX",
+        "FUK"
+      ]
+    },
+    {
+      "code": "TAE",
+      "name": "대구",
+      "destinations": [
+        "TYO",
+        "KIX",
+        "FUK"
+      ]
+    },
+    {
+      "code": "CJJ",
+      "name": "청주",
+      "destinations": [
+        "TYO",
+        "KIX",
+        "CTS",
+        "UKB"
+      ]
+    }
+  ]
+}
